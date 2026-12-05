@@ -448,7 +448,9 @@ final class GeneradorTest extends TestCase
     }
 
     /**
-     * @return list<string> Los .php bajo la carpeta, relativos a ella, ordenados.
+     * @return list<string> Los .php bajo la carpeta, relativos a ella, con `/` como separador (en Windows,
+     *     getPathname() trae barras invertidas), ordenados después de normalizar, como archivosPhp() de
+     *     tools/generate.php.
      */
     private function archivosPhp(string $carpeta): array
     {
@@ -456,7 +458,7 @@ final class GeneradorTest extends TestCase
         $iterador = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($carpeta, \FilesystemIterator::SKIP_DOTS));
         foreach ($iterador as $archivo) {
             if ($archivo instanceof \SplFileInfo && $archivo->isFile() && $archivo->getExtension() === 'php') {
-                $archivos[] = substr($archivo->getPathname(), strlen($carpeta) + 1);
+                $archivos[] = str_replace('\\', '/', substr($archivo->getPathname(), strlen($carpeta) + 1));
             }
         }
         sort($archivos, SORT_STRING);
