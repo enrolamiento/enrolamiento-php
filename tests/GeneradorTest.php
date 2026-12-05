@@ -345,6 +345,11 @@ final class GeneradorTest extends TestCase
         yield 'grupo que no es identificador' => [['grupo' => ['caf-v2'], 'nombre' => 'uno'], 'caf-v2'];
         yield 'nombre que no es identificador' => [['grupo' => ['caf'], 'nombre' => 'uno-dos'], 'uno-dos'];
         yield 'dos grupos con la misma clase' => [['grupo' => ['certificaciones_v1'], 'nombre' => 'uno'], 'CertificacionesV1'];
+        // Los archivos generados importan estos nombres: una clase de grupo que se llame igual no compilaría.
+        yield 'clase de grupo como ClienteEnrolamiento' => [['grupo' => ['cliente_enrolamiento'], 'nombre' => 'uno'], 'ClienteEnrolamiento'];
+        yield 'clase de grupo como EnrolamientoError' => [['grupo' => ['enrolamiento_error'], 'nombre' => 'uno'], 'EnrolamientoError'];
+        yield 'clase de grupo como GruposDelCliente' => [['grupo' => ['grupos_del_cliente'], 'nombre' => 'uno'], 'GruposDelCliente'];
+        yield 'subgrupo cuya clase es ClienteEnrolamiento' => [['grupo' => ['cliente', 'enrolamiento'], 'nombre' => 'uno'], 'ClienteEnrolamiento'];
     }
 
     /**

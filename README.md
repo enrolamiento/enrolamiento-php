@@ -1,5 +1,665 @@
 # Enrolamiento
 
-SDK oficial de la [API de Enrolamiento](https://developers.enrolamiento.cl) para PHP.
+SDK oficial de la [API de Enrolamiento](https://developers.enrolamiento.cl) para PHP: certificación de emisores de
+documentos tributarios electrónicos ante el SII, folios (CAF), certificados digitales, datos de empresas,
+portabilidad y respaldos MiPyme. Arma la autenticación, clasifica los errores, reintenta lo que el contrato de la API
+permite reintentar y verifica los webhooks. Usa `ext-curl` y no necesita Guzzle ni otro cliente HTTP; si usted ya
+tiene uno PSR-18, puede pasárselo.
 
-> **En construcción.** Todavía no hay una versión publicada en Packagist.
+## Instalación
+
+```sh
+composer require enrolamiento/enrolamiento
+```
+
+Requiere PHP 8.1 o posterior con `ext-curl` y `ext-json`. Vea [Compatibilidad](#compatibilidad).
+
+## Probar sin cuenta
+
+El sandbox, `ClienteEnrolamiento::URL_DEL_SANDBOX` (`https://sandbox.enrolamiento.cl`), responde los ejemplos del
+contrato, sin estado y sin tocar el SII. Acepta cualquier usuario y APIKey: use valores de prueba, nunca su APIKey
+real. Es compartido y admite 5 llamadas por segundo.
+
+```php
+<?php
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Enrolamiento\ClienteEnrolamiento;
+
+// El sandbox responde los ejemplos del contrato, sin estado: sirve cualquier usuario y APIKey de prueba.
+$enrolamiento = new ClienteEnrolamiento([
+    'urlBase' => ClienteEnrolamiento::URL_DEL_SANDBOX,
+    'usuario' => '11111111-1',
+    'apikey' => 'cualquiera',
+    'ambiente' => 0,
+]);
+
+$estadisticas = $enrolamiento->certificaciones->v1->stats();
+echo 'Certificaciones en el sandbox: ', $estadisticas['Total'] ?? 0, "\n";
+```
+
+## Primera llamada
+
+El cliente lee las credenciales de `ENROLAMIENTO_USUARIO` y `ENROLAMIENTO_APIKEY` si no se las pasa en las opciones
+(`usuario`, `apikey`). Las busca en cada pedido, en `$_SERVER`, luego en `$_ENV` y al final con `getenv()`. En la
+API conviven dos RUT. El usuario es el RUT de su empresa, como proveedor de software, el mismo con el que entra al
+portal del cliente; la APIKey es la «Llave de acceso» de **Mi cuenta › API**. El RUT de cada llamada es el de la
+empresa cliente que usted certifica. No escriba la APIKey en el código ni la mande al navegador.
+
+```php
+<?php
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Enrolamiento\ClienteEnrolamiento;
+use Enrolamiento\ErrorDeApi;
+
+// Lee ENROLAMIENTO_USUARIO y ENROLAMIENTO_APIKEY del entorno. Sin `ambiente`, ninguna operación que lo recibe sale.
+$enrolamiento = new ClienteEnrolamiento(['ambiente' => 0]);
+
+// Una lectura de su cuenta, sin RUT ni `ambiente`: si responde, sus credenciales sirven.
+$estadisticas = $enrolamiento->certificaciones->v1->stats();
+echo 'Certificaciones de su cuenta: ', $estadisticas['Total'] ?? 0, "\n";
+
+try {
+    $certificacion = $enrolamiento->certificaciones->v1->consultar(['rut' => '11111111-1']);
+    echo 'Estado: ', $certificacion['Estado'] ?? 'sin estado', "\n";
+} catch (ErrorDeApi $error) {
+    // Una empresa que todavía no se certifica con usted no tiene certificación: la API responde 404.
+    if ($error->status !== 404) {
+        throw $error;
+    }
+    echo "Esa empresa no tiene certificación.\n";
+}
+```
+
+`certificaciones->v1->stats()` no recibe RUT: es lo primero que conviene probar. `consultar` responde **404** cuando
+la empresa todavía no tiene una certificación con su cuenta; no es una falla de sus credenciales ni del SDK. Cree la
+certificación con `certificaciones->v2->crear` y vuelva a consultar. El ejemplo decide por `$error->status` porque
+ese 404 no trae `codigo`, solo el mensaje; con cualquier otro error, decida por `codigo` (ver [Errores](#errores)).
+
+El cliente tiene un método por operación de la API, agrupados como en la
+[referencia](https://developers.enrolamiento.cl/docs/referencia/):
+
+| Grupo | Métodos |
+|---|---|
+| `certificaciones->v1` | `actualizar`, `actualizarCasillasIntercambio`, `buscar`, `consultar`, `crear`, `declararCumplimiento`, `iniciar`, `reiniciar`, `stats` |
+| `certificaciones->v2` | `actualizar`, `crear`, `iniciar` |
+| `caf` | `anulacionMasivaAnular`, `anulacionMasivaListar`, `anulados`, `anular`, `consulta`, `descargar`, `detalleFolios`, `detalleFoliosTodos`, `estadoFolios`, `listar`, `olvidarMemoria`, `reobtener`, `vencidos` |
+| `certificados` | `descargarECert`, `solicitar`, `validar` |
+| `empresas` | `datos`, `permisos` |
+| `portabilidad` | `sesiones` |
+| `respaldos` | `consultar`, `descargar`, `listar` |
+
+### Parámetros
+
+Cada método recibe un solo arreglo con los nombres de campo de la API, sin traducir (`rut`, `tipoDocumento`, `Data`,
+`Contrasenna`, `referencia_externa`); las cabeceras van sin `X-` y en camelCase (`consultarSii`). Las claves que
+usted no pone no se envían. Un segundo arreglo, opcional, cambia `timeoutMs`, `maxReintentos` y `cabeceras` solo
+para esa llamada.
+
+**Una errata en una clave** (`ambeinte`, `tipodocumento`) nunca se envía: el SDK la detecta siempre, al llamar, y
+lanza `ErrorDeConfiguracion` con una sugerencia («¿quiso decir `ambiente`?»), sin llamar a la API. Cada método trae
+además la forma de su arreglo en PHPDoc (`@param array{rut: string, tipoDocumento: int, ambiente?: 0|1, …}`), que
+PhpStorm usa para autocompletar. PHPStan 2 avisa antes de ejecutar de un tipo equivocado o de un parámetro
+requerido que falta, pero una clave de más, como una errata, la avisa solo con
+[bleeding edge](https://phpstan.org/blog/what-is-bleeding-edge) activado:
+
+```neon
+# phpstan.neon. Con PHPStan instalado como phar, la ruta es phar://phpstan.phar/conf/bleedingEdge.neon.
+includes:
+    - vendor/phpstan/phpstan/conf/bleedingEdge.neon
+```
+
+### Respuestas
+
+Cada método devuelve el JSON de la respuesta 200 como arreglo asociativo, con los nombres del contrato
+(`$certificacion['Estado']`, `$cafs['Cafs']`), o un texto, un entero o un booleano cuando la operación responde eso
+(`caf->descargar` devuelve el XML del CAF; `certificados->validar`, `true`). Devuelve `null` si la respuesta 2xx
+llegó vacía.
+
+**Lea cada campo con `??`**, por ejemplo `$estadisticas['Total'] ?? 0`. Hoy el contrato no marca como obligatorio
+ningún campo de las respuestas: la forma del PHPDoc los declara todos opcionales y PHPStan reporta un acceso directo
+como `$estadisticas['Total']`. La API tampoco envía algunos campos cuando son `null`. Una clave que la API sume en
+el futuro se lee igual: las formas de las respuestas son abiertas.
+
+Los enums del contrato son enteros, con una clase de constantes por enum en `Enrolamiento\Generated\Enums`
+(`EstadoCertificacion::COMPLETADA`, `Ambiente::HOMOLOGACION`). Compare con las constantes y deje siempre una rama
+para un valor que no conozca: la API puede sumar valores.
+
+## `ambiente`
+
+**Advertencia:** una operación que recibe `ambiente` corre en **producción** del SII si `ambiente` falta o la API no
+lo reconoce. Por eso el SDK:
+
+- acepta solo el **entero** `0` (homologación) o `1` (producción), y lanza `ErrorDeConfiguracion` ante cualquier otro
+  valor, sin enviar el pedido. El texto `'0'` (lo que devuelven `getenv()` y `env()`), `0.0`, `false` y `true`
+  también se rechazan: convierta con `(int)`;
+- toma el `ambiente` de la llamada o, si falta, el de las opciones del cliente;
+- no envía sin `ambiente` ninguna de las 15 operaciones que lo reciben (las de `caf` salvo `olvidarMemoria`,
+  `certificaciones->v1->actualizarCasillasIntercambio`, `certificados->validar` y `empresas->permisos`): lanza
+  `ErrorDeConfiguracion`;
+- rechaza una errata como `Ambiente` o `ambiete`, que de otro modo dejaría el pedido sin `ambiente`.
+
+Defina `ambiente` en el cliente, siempre explícito: así ninguna llamada queda sin él. Cámbielo a producción solo
+donde corresponde:
+
+```php
+use Enrolamiento\ClienteEnrolamiento;
+use Enrolamiento\Generated\Enums\Ambiente;
+
+$enrolamiento = new ClienteEnrolamiento(['ambiente' => Ambiente::HOMOLOGACION]);
+
+// El certificado digital de la empresa, en base64, y su contraseña.
+$certificado = [
+    'Data' => base64_encode((string) file_get_contents('certificado.pfx')),
+    'Contrasenna' => (string) getenv('CLAVE_DEL_PFX'),
+];
+
+// El de la llamada gana al del cliente.
+$cafs = $enrolamiento->caf->listar(
+    ['rut' => '11111111-1', 'tipoDocumento' => 33, 'ambiente' => Ambiente::PRODUCCION] + $certificado,
+);
+foreach ($cafs['Cafs'] ?? [] as $caf) {
+    echo $caf['FolioInicial'] ?? '?', '-', $caf['FolioFinal'] ?? '?', "\n";
+}
+```
+
+## Errores
+
+Lo que lanza el SDK hereda de `EnrolamientoError`, que extiende `\RuntimeException`. Cuando la API respondió con un
+status que no es 2xx, o con un 2xx que el SDK no puede leer, el error hereda además de `ErrorDeApi`, con `status`,
+`codigo`, `subcodigo`, `mensaje`, `reintentable`, `operacion`, `cabeceras`, `cuerpo` y `urlDeAyuda`, la dirección
+donde la guía explica ese `codigo`. Son propiedades públicas de solo lectura.
+
+| Clase | Cuándo |
+|---|---|
+| `ErrorDeNegocio` | La API rechazó el pedido, con código o sin él. También cualquier respuesta que no calza en las demás familias, como un 403 con la página HTML de un firewall. |
+| `ErrorDeAutenticacion` | HTTP 401: credenciales inválidas o ausentes. |
+| `ErrorDeLimite` | HTTP 409 sin `X-Codigo-Error`: se excedió el límite de pedidos. El pedido no se ejecutó. |
+| `ErrorDeTiempoAgotado` | HTTP 504 sin `X-Codigo-Error`: la capa de entrada cortó a los 60 segundos. El pedido puede seguir en curso. |
+| `ErrorDeFramework` | Cuerpo JSON con `Message`: ruta, verbo o parámetro inválido, o una excepción no controlada. |
+| `ErrorDeApi` | Un 2xx cuyo cuerpo no es el JSON de la operación (por ejemplo, una página HTML de un intermediario). La operación pudo realizarse: verifique su resultado antes de repetirla. |
+| `ErrorDeConexion` | No llegó respuesta: la conexión falló o venció `timeoutMs` (`tiempoAgotado` es `true`). También si curl no pudo verificar el certificado TLS de la API: el mensaje dice cómo configurar los certificados de CA (ver [Compatibilidad](#compatibilidad)). |
+| `ErrorDeConfiguracion` | El SDK no pudo armar el pedido y no llamó a la API: faltan credenciales o un parámetro requerido, falta `ambiente` o no es el entero 0 ni 1, una clave que la operación no recibe, una opción fuera de rango, un texto que no está en UTF-8. También si falta el secreto de los webhooks. |
+| `ErrorDeFirma` | Un webhook no pasó la verificación. |
+
+**Decida por `codigo`, nunca por el status HTTP ni por el texto del mensaje.** Los rechazos de negocio llegan casi
+siempre como HTTP 500, también los que no son fallas, y el mensaje puede cambiar. La acción que corresponde a cada
+código está en la guía [Errores y reintentos](https://developers.enrolamiento.cl/docs/errores-y-reintentos/).
+Ningún mensaje del SDK copia el valor de un parámetro de texto, la APIKey ni la `urlBase`.
+
+```php
+use Enrolamiento\ClienteEnrolamiento;
+use Enrolamiento\ErrorDeConexion;
+use Enrolamiento\ErrorDeNegocio;
+
+$enrolamiento = new ClienteEnrolamiento(['ambiente' => 0]);
+
+try {
+    $enrolamiento->certificaciones->v1->iniciar(['rut' => '11111111-1']);
+} catch (ErrorDeNegocio $error) {
+    if ($error->codigo !== 'CERT_EXPIRADO') {
+        throw $error;
+    }
+    // El certificado está vencido: pida uno vigente a la empresa.
+} catch (ErrorDeConexion $error) {
+    if (!$error->tiempoAgotado) {
+        throw $error;
+    }
+    // Sin respuesta: el pedido puede haberse ejecutado. Consulte antes de repetirlo.
+}
+```
+
+## Reintentos
+
+El SDK reintenta solo, con espera exponencial, lo que el contrato de la API dice que se puede repetir sin riesgo.
+La decisión es por operación: cada una declara en el contrato si es idempotente y qué códigos se reintentan.
+
+- **Sin respuesta** (`ErrorDeConexion` por una falla de red o por `timeoutMs`) **o HTTP 504 sin
+  `X-Codigo-Error`**: se reintenta solo si la operación es idempotente, porque el primer intento pudo ejecutarse.
+- **Un error con código**: se reintenta si la operación lo lista entre los automáticos, respetando `Retry-After`.
+  Un código que la operación no lista se reintenta solo si `X-Reintentable` es `si` y la operación es idempotente.
+- **El límite de pedidos** (HTTP 409 sin código): no se reintenta por omisión. La API pide esperar 60 segundos y
+  el SDK le suma hasta 10 al azar; eso supera `esperaMaximaMs`. Con `'esperaMaximaMs' => 70000` sí se reintenta.
+
+`caf->descargar` timbra folios en el SII: tras una falla de red, un `timeoutMs` vencido o un 504 sin código no se
+repite, porque el primer intento pudo timbrar un CAF. Recupérelo con `caf->reobtener` antes de volver a descargar
+(ver [Llamadas largas](#llamadas-largas)).
+
+`maxReintentos` (por omisión 2, de 0 a 10) y `timeoutMs` (por omisión 65000, por intento) valen en el cliente y en
+cada llamada; `esperaMaximaMs` (por omisión 30000), solo en el cliente. Los tiempos son enteros, en milisegundos.
+Mientras espera para reintentar, el SDK duerme el proceso (`usleep`).
+
+```php
+use Enrolamiento\ClienteEnrolamiento;
+
+$enrolamiento = new ClienteEnrolamiento([
+    'ambiente' => 0,
+    'maxReintentos' => 2,      // de 0 a 10; con 0 no reintenta nada
+    'esperaMaximaMs' => 30000, // un error que pide esperar más se lanza sin reintentar
+    'timeoutMs' => 65000,      // cada intento
+]);
+
+// En una llamada: sin reintentos y con otro tiempo de espera.
+$certificacion = $enrolamiento->certificaciones->v1->consultar(
+    ['rut' => '11111111-1'],
+    ['maxReintentos' => 0, 'timeoutMs' => 20000],
+);
+```
+
+## Llamadas largas
+
+Una operación puede esperar hasta 65 segundos por intento (`timeoutMs`), más los reintentos y sus esperas, y las que
+hablan con el SII, como las de `caf`, suelen tardar decenas de segundos. Dentro del request de una página web, algo
+puede cortarla antes:
+
+- nginx, con `fastcgi_read_timeout` (60 segundos por omisión): el navegador recibe un 504 aunque PHP siga;
+- PHP-FPM, con `request_terminate_timeout`, que mata el proceso;
+- `max_execution_time`: en Windows (IIS) cuenta el tiempo real, también la espera de la red; en Linux, no.
+
+Corra las operaciones de CAF desde una cola (Laravel Queues, Symfony Messenger) o un cron, no dentro del request de
+una página. Y si un `caf->descargar()` se cortó sin respuesta, **no lo repita**: el SII pudo timbrar el CAF. Revise
+primero con `caf->reobtener()` sin `folioInicial`, que devuelve el último CAF timbrado para ese RUT y tipo de
+documento:
+
+```php
+<?php
+
+// descargar-caf.php: lo corre un cron o un worker de la cola, sin los límites del request web.
+require __DIR__ . '/vendor/autoload.php';
+
+use Enrolamiento\ClienteEnrolamiento;
+use Enrolamiento\ErrorDeConexion;
+use Enrolamiento\ErrorDeTiempoAgotado;
+
+$enrolamiento = new ClienteEnrolamiento(['ambiente' => 0]);
+$pedido = [
+    'rut' => '11111111-1',
+    'tipoDocumento' => 33,
+    'Data' => base64_encode((string) file_get_contents('certificado.pfx')),
+    'Contrasenna' => (string) getenv('CLAVE_DEL_PFX'),
+];
+
+try {
+    $caf = $enrolamiento->caf->descargar($pedido + ['cantidad' => 100]);
+} catch (ErrorDeConexion | ErrorDeTiempoAgotado $error) {
+    // Sin respuesta: el primer intento pudo timbrar el CAF. Pida el último timbrado, sin pedir folios nuevos.
+    $caf = $enrolamiento->caf->reobtener($pedido);
+    // Si es más nuevo que los que usted tenía, es el del intento cortado: úselo. Si no, repita descargar.
+}
+```
+
+Si `caf->reobtener` falla con otro error (por ejemplo `UNKNOWN_ERROR_CAF`), no repita la descarga: el CAF pudo quedar
+timbrado sin poder bajarse. Reintente `caf->reobtener` más tarde o escriba a soporte.
+
+## Webhooks
+
+`Webhooks::verificar($cuerpoCrudo, $cabeceras)` comprueba la firma de una entrega con el secreto de
+`ENROLAMIENTO_WEBHOOK_SECRETO` (**Mi cuenta › Webhooks**), o con el de la opción `secreto`, y devuelve su evento como
+arreglo; si no pasa, lanza `ErrorDeFirma`. Use el cuerpo crudo, tal como llegó, nunca uno ya decodificado; responda
+con un 2xx en menos de 10 segundos y deduplique por `$evento['id']`. La API puede sumar eventos: responda con un 2xx
+también a un `evento` que no conozca. Los eventos y sus campos están en la guía
+[Webhooks](https://developers.enrolamiento.cl/docs/webhooks/).
+
+`$cabeceras` acepta, sin distinguir mayúsculas, el arreglo de `getallheaders()`, `$_SERVER`, el de
+`$request->headers->all()` de Laravel y Symfony, o una función que recibe el nombre de una cabecera y devuelve su
+valor o `null`.
+
+### PHP sin framework
+
+```php
+<?php
+
+// webhook.php
+require __DIR__ . '/vendor/autoload.php';
+
+use Enrolamiento\ErrorDeFirma;
+use Enrolamiento\Webhooks;
+
+$cuerpo = (string) file_get_contents('php://input');
+// Si su servidor no tiene getallheaders(), $_SERVER también sirve.
+$cabeceras = function_exists('getallheaders') ? getallheaders() : $_SERVER;
+
+try {
+    // Lee el secreto de ENROLAMIENTO_WEBHOOK_SECRETO.
+    $evento = Webhooks::verificar($cuerpo, $cabeceras);
+} catch (ErrorDeFirma $error) {
+    http_response_code(400);
+    exit;
+}
+
+http_response_code(204);
+if (($evento['evento'] ?? null) === 'certificacion.finalizada') {
+    // Deduplique por $evento['id'] y procese el aviso; $evento['rut'] es la empresa.
+}
+```
+
+### Laravel
+
+`$request->getContent()` es el cuerpo crudo. Pase `$request->headers->all()`, que es un arreglo, y no
+`$request->headers`, que es un objeto y daría un `TypeError`. Con `php artisan config:cache`, Laravel no carga el
+`.env`, así que el SDK no ve `ENROLAMIENTO_WEBHOOK_SECRETO`: páselo desde la configuración (ver
+[Laravel y Symfony](#laravel-y-symfony)).
+
+```php
+<?php
+
+// routes/web.php
+use Enrolamiento\ErrorDeFirma;
+use Enrolamiento\Webhooks;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
+
+Route::post('/webhooks/enrolamiento', function (Request $request) {
+    try {
+        $evento = Webhooks::verificar($request->getContent(), $request->headers->all(), [
+            'secreto' => config('services.enrolamiento.webhook_secreto'),
+        ]);
+    } catch (ErrorDeFirma $error) {
+        return response('', 400);
+    }
+
+    // Deduplique por $evento['id'] y procese el aviso en una cola, para responder rápido.
+    return response()->noContent();
+});
+```
+
+Una ruta de `routes/web.php` pasa por la protección CSRF: sin excluirla, Laravel responde **419** y el evento nunca
+llega al SDK. Las rutas de `routes/api.php` no la tienen. En Laravel 11 o posterior, exclúyala en
+`bootstrap/app.php`:
+
+```php
+<?php
+
+// bootstrap/app.php (Laravel 11 o posterior)
+use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Configuration\Middleware;
+
+return Application::configure(basePath: dirname(__DIR__))
+    ->withRouting(web: __DIR__ . '/../routes/web.php')
+    ->withMiddleware(function (Middleware $middleware) {
+        $middleware->validateCsrfTokens(except: ['webhooks/enrolamiento']);
+    })
+    ->create();
+```
+
+En Laravel 10 o anterior, en el middleware `VerifyCsrfToken`:
+
+```php
+<?php
+
+// app/Http/Middleware/VerifyCsrfToken.php (Laravel 10 o anterior)
+namespace App\Http\Middleware;
+
+use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken as Middleware;
+
+class VerifyCsrfToken extends Middleware
+{
+    protected $except = [
+        'webhooks/enrolamiento',
+    ];
+}
+```
+
+### Symfony
+
+`$request->getContent()` es el cuerpo crudo; pase `$request->headers->all()`, no `$request->headers`. El Dotenv de
+Symfony carga el `.env` en `$_SERVER` y `$_ENV`, donde el SDK busca `ENROLAMIENTO_WEBHOOK_SECRETO`.
+
+```php
+<?php
+
+// src/Controller/WebhookController.php
+namespace App\Controller;
+
+use Enrolamiento\ErrorDeFirma;
+use Enrolamiento\Webhooks;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\Routing\Attribute\Route;
+
+final class WebhookController
+{
+    #[Route('/webhooks/enrolamiento', methods: ['POST'])]
+    public function recibir(Request $request): Response
+    {
+        try {
+            $evento = Webhooks::verificar($request->getContent(), $request->headers->all());
+        } catch (ErrorDeFirma $error) {
+            return new Response('', Response::HTTP_BAD_REQUEST);
+        }
+
+        // Deduplique por $evento['id'] y procese el aviso con Messenger, para responder rápido.
+        return new Response('', Response::HTTP_NO_CONTENT);
+    }
+}
+```
+
+Para probar su receptor, `Webhooks::firmar($cuerpo, $secreto)` firma un cuerpo como lo hace la API y devuelve las dos
+cabeceras que `verificar` exige (`X-Enrolamiento-Fecha` y `X-Enrolamiento-Firma`).
+
+## Laravel y Symfony
+
+Cree un `ClienteEnrolamiento` por proceso y reutilícelo: mantiene abierta la conexión entre pedidos. El cliente no
+se serializa (lanza `ErrorDeConfiguracion`): no lo guarde en una propiedad de un job de la cola; pídalo en
+`handle()`.
+
+### Laravel
+
+Con `php artisan config:cache`, Laravel no carga el `.env` y el SDK no ve las variables de entorno. Póngalas en
+`config/services.php` y pase la configuración al cliente:
+
+```php
+<?php
+
+// config/services.php
+return [
+    // …sus otros servicios…
+    'enrolamiento' => [
+        'usuario' => env('ENROLAMIENTO_USUARIO'),
+        'apikey' => env('ENROLAMIENTO_APIKEY'),
+        // env() devuelve el texto '0', que el SDK rechaza: ambiente es el entero 0 o 1.
+        'ambiente' => (int) env('ENROLAMIENTO_AMBIENTE', 0),
+        'webhook_secreto' => env('ENROLAMIENTO_WEBHOOK_SECRETO'),
+    ],
+];
+```
+
+Regístrelo como singleton en un service provider, y pídalo por su tipo en un controlador o en el `handle()` de un
+job:
+
+```php
+<?php
+
+// app/Providers/AppServiceProvider.php
+namespace App\Providers;
+
+use Enrolamiento\ClienteEnrolamiento;
+use Illuminate\Support\ServiceProvider;
+
+class AppServiceProvider extends ServiceProvider
+{
+    public function register(): void
+    {
+        $this->app->singleton(ClienteEnrolamiento::class, fn () => new ClienteEnrolamiento([
+            'usuario' => config('services.enrolamiento.usuario'),
+            'apikey' => config('services.enrolamiento.apikey'),
+            'ambiente' => config('services.enrolamiento.ambiente'),
+        ]));
+    }
+}
+```
+
+### Symfony
+
+Un servicio en `config/services.yaml`. Las credenciales salen del `.env` o de los secretos de Symfony; `ambiente`,
+con el procesador `int:` (sin él, `%env()%` da el texto `'0'`, que el SDK rechaza):
+
+```yaml
+# config/services.yaml
+services:
+    Enrolamiento\ClienteEnrolamiento:
+        arguments:
+            $opciones:
+                usuario: '%env(ENROLAMIENTO_USUARIO)%'
+                apikey: '%env(ENROLAMIENTO_APIKEY)%'
+                ambiente: '%env(int:ENROLAMIENTO_AMBIENTE)%'
+```
+
+Con el autowiring, un controlador o un handler de Messenger lo recibe por su tipo, `ClienteEnrolamiento`.
+
+## Transporte
+
+Por omisión, el SDK usa `ext-curl`, con una conexión que reutiliza mientras viva el cliente, y `timeoutMs` corta cada
+intento. Verifica siempre el certificado TLS de la API: no hay opción para apagarlo.
+
+Si prefiere su propio cliente HTTP (para un proxy, un registro de pedidos o un middleware), pase un cliente PSR-18 y
+sus fábricas PSR-17, las tres opciones juntas: `clienteHttp`, `fabricaDePedidos` y `fabricaDeFlujos`. **Con PSR-18,
+`timeoutMs` no se aplica:** PSR-18 no tiene un tiempo de espera por pedido, así que manda el que configure en su
+cliente; déjelo mayor que 65 segundos. Los reintentos del SDK funcionan igual, y `tiempoAgotado` es `true` solo si la
+excepción de su cliente dice claramente que venció el tiempo.
+
+Con Guzzle (`composer require guzzlehttp/guzzle`):
+
+```php
+use Enrolamiento\ClienteEnrolamiento;
+use GuzzleHttp\Client;
+use GuzzleHttp\Psr7\HttpFactory;
+
+$fabrica = new HttpFactory();
+$enrolamiento = new ClienteEnrolamiento([
+    'ambiente' => 0,
+    // Con PSR-18, el tiempo de espera es el de Guzzle, en segundos: timeoutMs no se aplica.
+    'clienteHttp' => new Client(['timeout' => 70, 'connect_timeout' => 10]),
+    'fabricaDePedidos' => $fabrica,
+    'fabricaDeFlujos' => $fabrica,
+]);
+```
+
+Con Symfony HttpClient (`composer require symfony/http-client nyholm/psr7`), `Psr18Client` es el cliente y también
+las dos fábricas:
+
+```php
+use Enrolamiento\ClienteEnrolamiento;
+use Symfony\Component\HttpClient\HttpClient;
+use Symfony\Component\HttpClient\Psr18Client;
+
+// Con PSR-18, el tiempo de espera es el de Symfony, en segundos: timeoutMs no se aplica.
+$http = new Psr18Client(HttpClient::create(['max_duration' => 70]));
+$enrolamiento = new ClienteEnrolamiento([
+    'ambiente' => 0,
+    'clienteHttp' => $http,
+    'fabricaDePedidos' => $http,
+    'fabricaDeFlujos' => $http,
+]);
+```
+
+## Probar su integración
+
+Para probar su propio código sin red, inyecte un cliente PSR-18 falso por las mismas opciones, `clienteHttp`,
+`fabricaDePedidos` y `fabricaDeFlujos`. Por ejemplo, con `php-http/mock-client` y `nyholm/psr7`
+(`composer require --dev php-http/mock-client nyholm/psr7`):
+
+```php
+<?php
+
+use Enrolamiento\ClienteEnrolamiento;
+use Enrolamiento\ErrorDeNegocio;
+use Http\Mock\Client;
+use Nyholm\Psr7\Factory\Psr17Factory;
+use PHPUnit\Framework\TestCase;
+
+final class IniciarCertificacionTest extends TestCase
+{
+    public function testUnCertificadoVencidoLlegaComoErrorDeNegocio(): void
+    {
+        $psr17 = new Psr17Factory();
+        $http = new Client($psr17);
+        // Lo que respondería la API: un rechazo de negocio, con su código.
+        $http->addResponse(
+            $psr17->createResponse(500)
+                ->withHeader('X-Codigo-Error', 'CERT_EXPIRADO')
+                ->withBody($psr17->createStream('CERT_EXPIRADO:El certificado está vencido.')),
+        );
+        $enrolamiento = new ClienteEnrolamiento([
+            'usuario' => '11111111-1',
+            'apikey' => 'de-prueba',
+            'ambiente' => 0,
+            'maxReintentos' => 0,
+            'clienteHttp' => $http,
+            'fabricaDePedidos' => $psr17,
+            'fabricaDeFlujos' => $psr17,
+        ]);
+
+        try {
+            $enrolamiento->certificaciones->v1->iniciar(['rut' => '11111111-1']);
+            self::fail('Se esperaba ErrorDeNegocio.');
+        } catch (ErrorDeNegocio $error) {
+            self::assertSame('CERT_EXPIRADO', $error->codigo);
+        }
+        self::assertSame('/v1/certificaciones/11111111-1/iniciar', $http->getLastRequest()->getUri()->getPath());
+    }
+}
+```
+
+`php-http/mock-client` trae `php-http/discovery`, que es un plugin de Composer. Este ejemplo no lo necesita, porque
+le pasa la fábrica de respuestas: si Composer pregunta si confía en él, puede responder que no.
+
+Use el **sandbox** (`ClienteEnrolamiento::URL_DEL_SANDBOX`, con el usuario `11111111-1` y cualquier APIKey; ver
+[Probar sin cuenta](#probar-sin-cuenta)) para recorrer las operaciones de punta a punta, por la red, al desarrollar o
+en una prueba de integración: responde los ejemplos del contrato, sin estado, y no toca el SII ni simula sus
+errores. Para probar cómo reacciona su código ante un error, use el cliente falso.
+
+## Compatibilidad
+
+- **PHP 8.1 o posterior**, con `ext-curl` y `ext-json`. Las únicas dependencias son las interfaces PSR
+  (`psr/http-client`, `psr/http-factory` y `psr/http-message`). La integración continua prueba PHP 8.1 a 8.5 en
+  Linux, y 8.1 y 8.5 en Windows.
+- **PHP 8.1** está sin soporte desde el 31 de diciembre de 2025 y no aplica el atributo `#[\SensitiveParameter]`. Con
+  `zend.exception_ignore_args=Off` (el valor de `php.ini-development`), la traza de un error lanzado *dentro* del
+  constructor del cliente, o de una operación que recibe el certificado y su contraseña (`Data`, `Contrasenna`),
+  muestra esos argumentos. El `php.ini-production` trae `On`, así que en producción no pasa; en desarrollo, use
+  datos de prueba o PHP 8.2 o posterior, que los oculta siempre. En ninguna versión la APIKey aparece en las trazas
+  de los errores de la API, ni en `var_dump` o `print_r` del cliente.
+- **Windows (IIS):** si PHP no tiene un paquete de certificados de CA, curl no puede verificar el certificado TLS de
+  la API y el SDK lanza `ErrorDeConexion` sin enviar el pedido. Descargue `cacert.pem` de
+  https://curl.se/docs/caextract.html y configure las dos directivas en `php.ini`, con la ruta donde lo guardó:
+
+```ini
+curl.cainfo = "C:\php\extras\ssl\cacert.pem"
+openssl.cafile = "C:\php\extras\ssl\cacert.pem"
+```
+
+## Versión del contrato
+
+El SDK se genera del contrato OpenAPI publicado en https://developers.enrolamiento.cl/openapi.json. Esta versión se
+generó de la **1.19.0** del contrato, la misma que expone `ClienteEnrolamiento::VERSION_DEL_CONTRATO`:
+
+```php
+use Enrolamiento\ClienteEnrolamiento;
+
+echo 'enrolamiento-php ', ClienteEnrolamiento::VERSION, ', contrato ', ClienteEnrolamiento::VERSION_DEL_CONTRATO, "\n";
+```
+
+Cada pedido lleva `User-Agent: enrolamiento-php/<VERSION>`. La documentación de la API, con la referencia de cada
+operación y las guías, está en https://developers.enrolamiento.cl.
+
+## Soporte
+
+- **Dudas de integración:** en las [Discussions](https://github.com/orgs/enrolamiento/discussions) de la organización.
+- **Un error del SDK:** abra un [issue](https://github.com/enrolamiento/enrolamiento-php/issues) con la versión del
+  SDK (`ClienteEnrolamiento::VERSION`), la de PHP, la operación y el código de error.
+- **Algo de su cuenta** (credenciales, cobros, una certificación o una empresa en particular): soporte@enrolamiento.cl.
+- **Una vulnerabilidad:** repórtela en privado, como dice la
+  [política de seguridad](https://github.com/enrolamiento/.github/blob/main/SECURITY.md).
+
+Los issues y las discusiones son públicos: no pegue su APIKey, certificados ni RUT de clientes.
+
+Para trabajar en el SDK, vea
+[CONTRIBUTING.md](https://github.com/enrolamiento/enrolamiento-php/blob/main/CONTRIBUTING.md).
+
+## Licencia
+
+MIT.

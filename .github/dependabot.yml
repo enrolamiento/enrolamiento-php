@@ -1,0 +1,20 @@
+version: 2
+updates:
+  # Las dependencias de desarrollo (PHPUnit, PHPStan, nyholm/psr7). No hay composer.lock commiteado: la CI resuelve
+  # en cada corrida, y Dependabot solo propone subir las restricciones de composer.json.
+  - package-ecosystem: composer
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      dev:
+        dependency-type: development
+
+  # ci.yml fija las acciones por SHA con un comentario con su etiqueta (`# v7.0.1`):
+  # Dependabot actualiza el SHA y el comentario juntos.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday

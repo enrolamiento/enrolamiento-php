@@ -2,3 +2,5 @@
 /.phpunit.cache/
 /composer.lock
 /contract/*.tmp
+/tests/package/vendor/
+/tests/package/composer.lock

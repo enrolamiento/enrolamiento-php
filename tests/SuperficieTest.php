@@ -143,11 +143,11 @@ final class SuperficieTest extends TestCase
             'tipoDocumento' => 33,
             'cantidad' => 1,
             'ambiente' => 0,
-            'consultarSii' => true,
+            'consultarSii' => 'forzar',
         ]);
 
         self::assertSame('caf', $caf);
-        self::assertSame('true', $transporte->cabecerasDe(0)['x-consultar-sii'] ?? null);
+        self::assertSame('forzar', $transporte->cabecerasDe(0)['x-consultar-sii'] ?? null);
         self::assertSame(['ambiente' => '0'], $transporte->queryDe(0));
     }
 

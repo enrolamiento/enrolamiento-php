@@ -4,6 +4,7 @@
          bootstrap="vendor/autoload.php"
          colors="true"
          cacheDirectory=".phpunit.cache"
+         defaultTestSuite="unit,conformance"
          failOnWarning="true"
          failOnRisky="true"
          beStrictAboutOutputDuringTests="true">
@@ -16,6 +17,9 @@
         </testsuite>
         <testsuite name="conformance">
             <directory>tests/Conformance</directory>
+        </testsuite>
+        <testsuite name="humo">
+            <directory>tests/Humo</directory>
         </testsuite>
     </testsuites>
     <source>

@@ -58,6 +58,7 @@
         "catalog": "node \"$ENROLAMIENTO_CONFORMANCE/scripts/catalog.mjs\" contract/openapi.json > contract/catalog.json",
         "generate": "php tools/generate.php",
         "generate:check": "php tools/generate.php --check",
+        "lint:readme": "php tools/lint-readme.php",
         "contract:pull": "php tools/pull-contract.php"
     }
 }

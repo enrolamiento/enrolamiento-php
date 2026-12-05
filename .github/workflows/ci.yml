@@ -1,0 +1,251 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  schedule:
+    # Solo el humo contra el sandbox, una vez por noche (09:00 UTC).
+    - cron: '0 9 * * *'
+
+permissions:
+  contents: read
+
+env:
+  COMPOSER_NO_INTERACTION: '1'
+
+jobs:
+  test:
+    name: PHP ${{ matrix.php }}
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.1', '8.2', '8.3', '8.4', '8.5']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: curl, json
+          coverage: none
+          tools: composer:v2
+      # Fijados a sus etiquetas, nunca a main; subir de etiqueta es un cambio del SDK.
+      - name: Conformance vectors (vectors-v1)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: enrolamiento/sdk-conformance
+          ref: vectors-v1
+          path: sdk-conformance
+          persist-credentials: false
+      - name: Catalog script (catalog-v1)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: enrolamiento/sdk-conformance
+          ref: catalog-v1
+          path: sdk-conformance-catalog
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+      # Sin composer.lock (es una librería): cada versión de PHP resuelve lo más nuevo que admite.
+      - name: Install dependencies
+        run: composer update --no-progress --prefer-dist
+      - name: Validate composer.json
+        run: composer validate --strict
+      - name: Contract in canonical format
+        run: php tools/pull-contract.php --from contract/openapi.json && git diff --exit-code contract/openapi.json
+      - name: Catalog matches the contract
+        run: composer catalog && git diff --exit-code contract/catalog.json
+        env:
+          ENROLAMIENTO_CONFORMANCE: ${{ github.workspace }}/sdk-conformance-catalog
+      - name: Generated code matches the catalog
+        run: composer generate:check
+      - name: Tests (unit and conformance)
+        run: composer test
+        env:
+          ENROLAMIENTO_VECTORES: ${{ github.workspace }}/sdk-conformance/vectors
+      - name: README code blocks pass php -l
+        run: composer lint:readme
+      - name: Static analysis
+        if: matrix.php == '8.5'
+        run: composer stan
+
+  lowest:
+    name: PHP 8.1, lowest dependencies
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.1'
+          extensions: curl, json
+          coverage: none
+          tools: composer:v2
+      - name: Conformance vectors (vectors-v1)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: enrolamiento/sdk-conformance
+          ref: vectors-v1
+          path: sdk-conformance
+          persist-credentials: false
+      # Lo más viejo que composer.json admite: psr/http-message 1.1, PHPUnit 10.5 y los pisos de las demás.
+      - name: Install the lowest dependencies
+        run: composer update --no-progress --prefer-dist --prefer-lowest --prefer-stable
+      - name: Tests (unit and conformance)
+        run: composer test
+        env:
+          ENROLAMIENTO_VECTORES: ${{ github.workspace }}/sdk-conformance/vectors
+
+  smoke:
+    name: Smoke test against Prism
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.4'
+          extensions: curl, json
+          coverage: none
+          tools: composer:v2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: composer update --no-progress --prefer-dist
+      # La misma versión de Prism que los SDK de Node y .NET.
+      - name: Start Prism
+        run: |
+          npx --yes @stoplight/prism-cli@5.14.2 mock contract/openapi.json -h 127.0.0.1 -p 4010 > prism.log 2>&1 &
+          for _ in $(seq 1 120); do
+            if curl -s -o /dev/null http://127.0.0.1:4010/; then exit 0; fi
+            sleep 1
+          done
+          cat prism.log
+          exit 1
+      # --fail-on-skipped: sin la variable, las pruebas se saltan; aquí eso es una falla, no un humo verde.
+      - name: Smoke tests
+        run: vendor/bin/phpunit --testsuite humo --group prism --fail-on-skipped
+        env:
+          ENROLAMIENTO_PRISM_URL: http://127.0.0.1:4010
+      - name: Prism log
+        if: failure()
+        run: cat prism.log
+
+  # El sandbox es compartido (5 llamadas por segundo) y puede estar caído: informa, no frena el merge.
+  sandbox:
+    name: Smoke test against the sandbox
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.4'
+          extensions: curl, json
+          coverage: none
+          tools: composer:v2
+      - name: Install dependencies
+        run: composer update --no-progress --prefer-dist
+      - name: Smoke test
+        run: vendor/bin/phpunit --testsuite humo --group sandbox --fail-on-skipped
+        env:
+          ENROLAMIENTO_HUMO_SANDBOX: '1'
+
+  package:
+    name: Package on PHP ${{ matrix.php }}
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.1', '8.5']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: curl, json
+          coverage: none
+          tools: composer:v2
+      # Un proyecto aparte instala el paquete desde este repositorio, sin Guzzle ni otro cliente HTTP, y llama a
+      # stats() con el transporte curl contra un php -S local.
+      - name: Install the package
+        working-directory: tests/package
+        run: composer install --no-progress --prefer-dist
+      - name: Call the API through the installed package
+        working-directory: tests/package
+        run: php run.php
+      # Lo que Composer empaqueta: solo src/, README.md, LICENSE, CHANGELOG.md y composer.json (.gitattributes).
+      - name: The archive leaves out tests, tools and the contract
+        run: |
+          composer archive --format=zip --dir="$RUNNER_TEMP" --file=paquete
+          unzip -Z1 "$RUNNER_TEMP/paquete.zip" | tee "$RUNNER_TEMP/contenido.txt"
+          for esperado in composer.json README.md LICENSE CHANGELOG.md src/ClienteEnrolamiento.php; do
+            grep -qx "$esperado" "$RUNNER_TEMP/contenido.txt" || { echo "Falta $esperado en el paquete."; exit 1; }
+          done
+          if grep -Ev '^(composer\.json|README\.md|LICENSE|CHANGELOG\.md|src/.*)$' "$RUNNER_TEMP/contenido.txt"; then
+            echo 'El paquete trae archivos fuera de src/ y de los de la raíz (arriba).'
+            exit 1
+          fi
+
+  # Mucho PHP chileno corre en IIS: ahí fallan los certificados de CA de curl, las rutas y los saltos de línea.
+  # Sin Prism ni Node: usa el contract/catalog.json commiteado.
+  windows:
+    name: Windows, PHP ${{ matrix.php }}
+    if: github.event_name != 'schedule'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.1', '8.5']
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: curl, json
+          coverage: none
+          tools: composer:v2
+      - name: Conformance vectors (vectors-v1)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: enrolamiento/sdk-conformance
+          ref: vectors-v1
+          path: sdk-conformance
+          persist-credentials: false
+      - name: Install dependencies
+        run: composer update --no-progress --prefer-dist
+      - name: Tests (unit and conformance)
+        run: composer test -- --testsuite unit,conformance
+        env:
+          ENROLAMIENTO_VECTORES: ${{ github.workspace }}/sdk-conformance/vectors
+      - name: Install the package
+        working-directory: tests/package
+        run: composer install --no-progress --prefer-dist
+      - name: Call the API through the installed package
+        working-directory: tests/package
+        run: php run.php

@@ -3,6 +3,11 @@
 * text=auto eol=lf
 
 # El paquete que instala Composer lleva solo src/, README.md, LICENSE, CHANGELOG.md y composer.json.
+# `composer archive` lee esta lista, no la de .gitignore: sin estas tres líneas metería en el paquete lo que hay sin
+# commitear en la copia local (vendor/, composer.lock, la caché de PHPUnit).
+/vendor             export-ignore
+/composer.lock      export-ignore
+/.phpunit.cache     export-ignore
 /.github            export-ignore
 /contract           export-ignore
 /tests              export-ignore

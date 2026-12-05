@@ -1,29 +1,87 @@
 # Desarrollo
 
-> **En construcción.** Este archivo describe el repositorio como quedará en la 0.1.0. Hoy existen el contrato, el
-> catálogo, `tools/pull-contract.php`, el generador de las operaciones (`tools/generate.php`, `composer generate`,
-> `composer generate:check` y `src/Generated/`, con los enums, los grupos y un método por operación), los transportes curl y PSR-18, los
-> reintentos, las pruebas de conformidad de `webhooks.json`, `ambiente.json`, `parametros.json`, `errores.json` y
-> `reintentos.json`, y la configuración de PHPUnit y PHPStan. Todavía no existen: la integración continua
-> (`.github/workflows/`) ni la etiqueta `catalog-v1` de `sdk-conformance`. Lo mismo vale para varios archivos de la tabla de «Las doce decisiones». Este
-> archivo se reescribe antes de publicar.
-
 Cómo trabajar en este repositorio. Requiere PHP 8.1 o posterior con `ext-curl` y `ext-json`, y Composer 2. Node 22
-solo hace falta para regenerar el catálogo cuando cambia el contrato (ver «El código generado»).
+solo hace falta para regenerar el catálogo cuando cambia el contrato (ver «El código generado») y para correr Prism
+en el humo.
 
 ```sh
 composer install            # dependencias de desarrollo (no se commitea composer.lock: es una librería)
 composer test               # las pruebas (PHPUnit), suites unit y conformance
 composer stan               # análisis estático (PHPStan, nivel 8, con bleeding edge) de src/ y tests/stan/uso.php
+composer lint:readme        # los bloques de PHP del README pasan php -l
 composer validate --strict  # composer.json
 ```
 
-`phpunit.xml.dist` tiene dos suites: `unit` (todo `tests/` menos `tests/Conformance/`) y `conformance` (los vectores
-de `sdk-conformance`). Para correr una sola: `composer test -- --testsuite unit`. Una advertencia o una prueba
-riesgosa hacen fallar la corrida (`failOnWarning`, `failOnRisky`).
+`phpunit.xml.dist` tiene tres suites: `unit` (todo `tests/` menos `tests/Conformance/`, `tests/Humo/` y
+`tests/package/`), `conformance` (los vectores de `sdk-conformance`) y `humo` (contra un servidor de verdad, abajo).
+Sin `--testsuite`, PHPUnit corre `unit` y `conformance` (`defaultTestSuite`). Para correr una sola:
+`composer test -- --testsuite unit`. Una advertencia o una prueba riesgosa hacen fallar la corrida (`failOnWarning`,
+`failOnRisky`).
 
-La integración continua corre las pruebas en PHP 8.1, 8.2, 8.3, 8.4 y 8.5, en Linux y en Windows; localmente basta
-la versión que tenga.
+La integración continua corre las pruebas en PHP 8.1, 8.2, 8.3, 8.4 y 8.5, en Linux, y en 8.1 y 8.5 en Windows;
+localmente basta la versión que tenga. Solo use sintaxis y funciones de PHP 8.1 en `src/`, `tools/` y `tests/`.
+
+## El humo
+
+`tests/Humo/HumoTest.php` llama al SDK, con el transporte curl, contra un servidor de verdad. Cada prueba se salta,
+con el motivo, si falta su variable:
+
+```sh
+npx --yes @stoplight/prism-cli@5.14.2 mock contract/openapi.json -h 127.0.0.1 -p 4010 &   # la versión de Node y .NET
+ENROLAMIENTO_PRISM_URL=http://127.0.0.1:4010 ENROLAMIENTO_HUMO_SANDBOX=1 vendor/bin/phpunit --testsuite humo
+```
+
+Contra Prism (grupo `prism`), una operación por grupo del cliente: Prism sirve los ejemplos del contrato y responde
+un 4xx a un pedido que no lo cumple, así que pasar exige que el SDK arme un pedido válido y lea la respuesta 200.
+Contra el sandbox (grupo `sandbox`, `ENROLAMIENTO_HUMO_SANDBOX=1`), `certificaciones->v1->stats()` con credenciales
+de prueba: es compartido (5 llamadas por segundo), así que en la integración continua corre en un job que no frena el
+merge, y además cada noche. La integración continua corre cada grupo con `--group` y `--fail-on-skipped`: una
+variable que falta es una falla, no un humo verde.
+
+## El paquete
+
+`tests/package/` es un proyecto aparte que instala el SDK como lo haría un integrador, sin Guzzle ni otro cliente
+HTTP. Composer lo toma de este repositorio por un repositorio `path` y lo copia (`symlink: false`) con las exclusiones
+de `.gitattributes`, así que instala lo mismo que el archivo que se publica, incluidos los cambios sin commitear.
+`run.php` comprueba que lo instalado sea solo el SDK y las interfaces PSR, sin `tests/`, `tools/` ni `contract/`,
+levanta un `php -S` local (`servidor.php`, que responde el ejemplo del contrato) y llama a
+`certificaciones->v1->stats()` con el transporte curl; sale con 0 si la respuesta trae `Total`.
+
+```sh
+cd tests/package && composer install && php run.php
+rm -rf vendor composer.lock                         # en .gitignore; bórrelos para volver a copiar el SDK
+```
+
+Lo que Composer empaqueta lo decide `.gitattributes` (`export-ignore`): solo `src/`, `README.md`, `LICENSE`,
+`CHANGELOG.md` y `composer.json`. `composer archive` lee esa lista y no `.gitignore`, por eso también nombra
+`vendor/`, `composer.lock` y `.phpunit.cache/`. La integración continua arma el archivo y falla si trae algo más.
+
+## Los bloques del README
+
+Cada bloque `` ```php `` del README tiene que pasar `php -l` en todas las versiones de PHP que soporta el SDK:
+`tools/lint-readme.php` (`composer lint:readme`) los extrae y los revisa, y la integración continua lo corre en cada
+versión. Un bloque que no empieza con `<?php` es un fragmento: se revisa con `<?php` antepuesto, así que tiene que
+ser válido al comienzo de un archivo (nada de un método suelto fuera de su clase). `tests/LintReadmeTest.php` prueba
+la herramienta y corre sobre el README, así que `composer test` también lo revisa. Los bloques de otros lenguajes
+(`sh`, `yaml`, `ini`, `neon`) no se revisan. `php -l` revisa la sintaxis, no que el ejemplo funcione: pruebe a mano
+un ejemplo nuevo antes de agregarlo.
+
+## La integración continua
+
+`.github/workflows/ci.yml`, con las acciones fijadas por SHA y un comentario con su etiqueta (Dependabot actualiza
+los dos cada semana, junto con las dependencias de Composer, en `.github/dependabot.yml`):
+
+- `test` (Ubuntu, PHP 8.1 a 8.5): `composer update`, `composer validate --strict`, el contrato en formato canónico,
+  `composer catalog` con el script de `enrolamiento/sdk-conformance` en la etiqueta `catalog-v1` (Node 22) y
+  `git diff --exit-code contract/catalog.json`, `composer generate:check`, `composer test` con los vectores en la
+  etiqueta `vectors-v1`, `composer lint:readme` y, solo en 8.5, `composer stan`.
+- `lowest` (PHP 8.1): `composer update --prefer-lowest` y `composer test`, con los pisos de `composer.json`.
+- `smoke` (Ubuntu): el grupo `prism` del humo contra Prism 5.14.2, con Node 22.
+- `sandbox` (Ubuntu): el grupo `sandbox` del humo; informa y no frena el merge (`continue-on-error`). Es lo único que
+  corre en la ejecución nocturna.
+- `package` (PHP 8.1 y 8.5): `tests/package` y el contenido de `composer archive`.
+- `windows` (PHP 8.1 y 8.5): `composer update`, las suites `unit` y `conformance`, y `tests/package`. Sin Prism ni
+  Node: usa el `contract/catalog.json` commiteado.
 
 ## Los vectores de conformidad
 
@@ -73,8 +131,7 @@ regenera el catálogo y el código y falla si hay diferencias con lo commiteado.
 
 Este SDK cumple las doce decisiones de la
 [guía de diseño](https://github.com/enrolamiento/sdk-conformance/blob/main/GUIDELINES.md) de los SDK de
-Enrolamiento. Mientras el SDK está en construcción, la tabla nombra los archivos que cumplirán cada decisión (ver el
-aviso del comienzo).
+Enrolamiento. Dónde se cumple cada una:
 
 | # | Decisión | Dónde se cumple |
 |---|---|---|
@@ -86,7 +143,7 @@ aviso del comienzo).
 | 6 | **Mensajes** | `src/Interno/Validacion.php` y los errores de `src/`: en español, con «usted», sin el valor de un parámetro de texto, la `apikey` ni la `urlBase`; pruebas en `tests/SinSecretosTest.php` y en los vectores. |
 | 7 | **Webhooks** | `src/Webhooks.php` (`Webhooks::verificar()`, `Webhooks::firmar()`); pruebas en `tests/WebhooksTest.php` y vectores en `tests/Conformance/WebhooksVectoresTest.php`. |
 | 8 | **Credenciales del entorno** | `src/Interno/Entorno.php` (`$_SERVER`, `$_ENV`, `getenv()`, leído en cada pedido); pruebas en `tests/EntornoTest.php` y `tests/PedidoTest.php`. |
-| 9 | **Sandbox** | `src/ClienteEnrolamiento.php` (`URL_DEL_SANDBOX`); pruebas en `tests/ConstantesTest.php` y, contra el sandbox de verdad, `tests/Humo/HumoTest.php`. |
-| 10 | **Publicación** | `.github/workflows/release.yml` y `RELEASING.md`: Packagist con aprobación del environment protegido y un borrador de GitHub Release con la sección del `CHANGELOG.md`. |
+| 9 | **Sandbox** | `src/ClienteEnrolamiento.php` (`URL_DEL_SANDBOX`); pruebas en `tests/ConstantesTest.php` y, contra el sandbox de verdad, el grupo `sandbox` de `tests/Humo/HumoTest.php` (job `sandbox`, cada noche). El README lo enseña en «Probar sin cuenta» y «Probar su integración». |
+| 10 | **Publicación** | `.github/workflows/release.yml` y `RELEASING.md`, que llegan con la primera versión: la etiqueta `vX.Y.Z` la crea solo ese flujo, tras la aprobación del environment protegido `release`; Packagist publica cada etiqueta, y el flujo deja un borrador de GitHub Release con la sección del `CHANGELOG.md`. Hoy, `tests/package/` y el job `package` prueban lo que Composer instalaría. |
 | 11 | **Versión del contrato** | `src/ClienteEnrolamiento.php` (`VERSION`, y `User-Agent: enrolamiento-php/<VERSION>`), `src/Generated/Contrato.php` (`VERSION_DEL_CONTRATO`, generado) y `tools/generate.php` (`--check`); pruebas en `tests/ConstantesTest.php` y `tests/GeneradorTest.php`. La integración continua falla si regenerar el catálogo o el código da diff. |
 | 12 | **Conformidad** | `tests/Conformance/` (`Vectores.php` carga los archivos de `ENROLAMIENTO_VECTORES`): `webhooks.json`, `ambiente.json`, `parametros.json`, `errores.json` y `reintentos.json`, fijados a `vectors-v1` en la integración continua. |

@@ -56,6 +56,12 @@ const MIEMBROS_DEL_CLIENTE = [
     'clienteHttp', 'fabricaDePedidos', 'fabricaDeFlujos',
 ];
 
+/**
+ * Los nombres que importan los archivos generados (`use …`) o que el rasgo de los grupos lleva como propio. Una clase
+ * de grupo que se llame así (sin distinguir mayúsculas) chocaría con ellos y el archivo no compilaría: sale con 2.
+ */
+const NOMBRES_IMPORTADOS = ['ClienteEnrolamiento', 'EnrolamientoError', 'GruposDelCliente'];
+
 /** Los miembros que el generador pone en cada clase de grupo, además de sus métodos y subgrupos. */
 const MIEMBROS_DEL_GRUPO = ['__construct', '__debugInfo', 'llamar'];
 
@@ -726,6 +732,11 @@ function arbolDeGrupos(array $operaciones): array
                 $clase = implode('', array_map(static fn (string $parte): string => ucfirst($parte), $ruta));
                 if (esReservada($clase) || isset($clases[strtolower($clase)])) {
                     $problemas[] = "$id: la clase de grupo `{$clase}` es una palabra reservada o ya la usa otro grupo.";
+                    continue 2;
+                }
+                if (estaEn($clase, NOMBRES_IMPORTADOS)) {
+                    $problemas[] = "$id: la clase de grupo `{$clase}` se llama como un nombre que importan los "
+                        . 'archivos generados.';
                     continue 2;
                 }
                 $clases[strtolower($clase)] = true;
