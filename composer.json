@@ -1,0 +1,59 @@
+{
+    "name": "enrolamiento/enrolamiento",
+    "description": "SDK oficial de la API de Enrolamiento: certificación de emisores de DTE ante el SII, folios (CAF), certificados, empresas, portabilidad y respaldos MiPyme.",
+    "type": "library",
+    "license": "MIT",
+    "keywords": ["enrolamiento", "sii", "dte", "chile", "caf", "factura electronica", "sdk"],
+    "homepage": "https://developers.enrolamiento.cl",
+    "support": {
+        "issues": "https://github.com/enrolamiento/enrolamiento-php/issues",
+        "source": "https://github.com/enrolamiento/enrolamiento-php",
+        "docs": "https://developers.enrolamiento.cl",
+        "email": "soporte@enrolamiento.cl"
+    },
+    "authors": [
+        {
+            "name": "Enrolamiento",
+            "homepage": "https://enrolamiento.cl"
+        }
+    ],
+    "require": {
+        "php": ">=8.1",
+        "ext-curl": "*",
+        "ext-json": "*",
+        "psr/http-client": "^1.0",
+        "psr/http-factory": "^1.0",
+        "psr/http-message": "^1.1 || ^2.0"
+    },
+    "require-dev": {
+        "nyholm/psr7": "^1.8",
+        "phpstan/phpstan": "^2.0",
+        "phpunit/phpunit": "^10.5 || ^11.5 || ^12.0"
+    },
+    "suggest": {
+        "guzzlehttp/guzzle": "Cliente PSR-18 para pasar en la opción «clienteHttp», en vez del transporte curl incluido.",
+        "symfony/http-client": "Cliente PSR-18 (Psr18Client) para pasar en la opción «clienteHttp», en vez del transporte curl incluido."
+    },
+    "autoload": {
+        "psr-4": {
+            "Enrolamiento\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Enrolamiento\\Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "sort-packages": true,
+        "allow-plugins": false
+    },
+    "scripts": {
+        "test": "phpunit",
+        "stan": "phpstan analyse",
+        "catalog": "node \"$ENROLAMIENTO_CONFORMANCE/scripts/catalog.mjs\" contract/openapi.json > contract/catalog.json",
+        "generate": "php tools/generate.php",
+        "generate:check": "php tools/generate.php --check",
+        "contract:pull": "php tools/pull-contract.php"
+    }
+}

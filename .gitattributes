@@ -1,0 +1,14 @@
+# LF en todos los sistemas: las pruebas leen fuentes y el contrato, y generate:check compara bytes. En la CI de
+# Windows, git convertiría a CRLF sin esto.
+* text=auto eol=lf
+
+# El paquete que instala Composer lleva solo src/, README.md, LICENSE, CHANGELOG.md y composer.json.
+/.github            export-ignore
+/contract           export-ignore
+/tests              export-ignore
+/tools              export-ignore
+/.gitattributes     export-ignore
+/.gitignore         export-ignore
+/CONTRIBUTING.md    export-ignore
+/phpstan.neon.dist  export-ignore
+/phpunit.xml.dist   export-ignore
