@@ -341,6 +341,50 @@ final class ErroresTest extends TestCase
         self::assertSame('Está mal à', $conA->mensaje);
     }
 
+    public function testUnCuerpoQueSoloEsUnBomDaElMensajePorOmision(): void
+    {
+        $soloBom = self::clasificar(500, [], "\xEF\xBB\xBF");
+        $bomYTexto = self::clasificar(500, [], "\xEF\xBB\xBF Ocurrió un error.\xEF\xBB\xBF");
+        $limite = self::clasificar(409, [], "\xEF\xBB\xBF");
+
+        self::assertSame('La API respondió con un error sin mensaje.', $soloBom->mensaje);
+        self::assertSame("\xEF\xBB\xBF Ocurrió un error.\xEF\xBB\xBF", $bomYTexto->mensaje);
+        self::assertSame('Se excedió el número de pedidos permitido.', $limite->mensaje);
+    }
+
+    public function testUnaEtiquetaQueSoloEmpiezaComoHtmlNoEsHtml(): void
+    {
+        $header = self::clasificar(500, [], '<header> falta');
+        $bodyguard = self::clasificar(500, [], 'Respuesta del <bodyguard>');
+
+        self::assertSame('<header> falta', $header->mensaje);
+        self::assertSame('Respuesta del <bodyguard>', $bodyguard->mensaje);
+    }
+
+    public function testRachasLargasDeBlancoSinJitNoDejanPasarTextoCrudo(): void
+    {
+        $jitAntes = ini_get('pcre.jit');
+        ini_set('pcre.jit', '0');
+        try {
+            $espacios = str_repeat(' ', 100000);
+            $limite = self::clasificar(409, [], $espacios);
+            $conCodigo = self::clasificar(500, [], 'UKN:' . $espacios);
+            $html = self::clasificar(500, [], str_repeat("\n", 100000) . '<html><body>x</body></html>');
+            $interior = self::clasificar(500, [], 'x' . $espacios . 'y');
+        } finally {
+            ini_set('pcre.jit', $jitAntes === false ? '1' : $jitAntes);
+        }
+
+        self::assertInstanceOf(ErrorDeLimite::class, $limite);
+        self::assertSame('Se excedió el número de pedidos permitido.', $limite->mensaje);
+        self::assertSame('UKN', $conCodigo->codigo);
+        self::assertSame('La API respondió con un error sin mensaje.', $conCodigo->mensaje);
+        self::assertNull($html->codigo);
+        self::assertStringNotContainsStringIgnoringCase('<html', $html->mensaje);
+        self::assertStringContainsString('intermediario', $html->mensaje);
+        self::assertSame('x' . $espacios . 'y', $interior->mensaje);
+    }
+
     public function testErrorDeConexionTraeOperacionYTiempoAgotado(): void
     {
         $agotado = new ErrorDeConexion(self::OPERACION, true);

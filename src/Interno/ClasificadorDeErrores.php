@@ -19,18 +19,32 @@ use Enrolamiento\ErrorDeTiempoAgotado;
  */
 final class ClasificadorDeErrores
 {
-    /** `CODIGO:resto`, con el código en mayúsculas. Sin `u`: un cuerpo con UTF-8 inválido no hace fallar la regex. */
+    /**
+     * `CODIGO:resto`, con el código en mayúsculas. Sin `u`: un cuerpo con UTF-8 inválido no hace fallar la regex. Si
+     * `preg_match` falla (`false`), se lee como «sin código» y el texto sigue revisado por `legible()`.
+     */
     private const CON_CODIGO = '/^([A-Z][A-Z0-9_]*):(.*)\z/s';
 
-    /**
-     * Espacio en blanco que se recorta, como el `trim` de JavaScript donde importa: espacio, `\t`, `\n`, `\r`, NUL,
-     * `\v`, `\f` y el espacio duro (U+00A0, en UTF-8). Por bytes, sin `u`, para no fallar con UTF-8 inválido.
-     */
-    private const BLANCO = '(?:[ \t\n\r\0\x0B\f]|\xC2\xA0)';
+    /** Blanco de un byte que se recorta: espacio, `\t`, `\n`, `\r`, NUL, `\v` y `\f`. */
+    private const BLANCO_DE_UN_BYTE = " \t\n\r\0\x0B\f";
 
-    /** Marcado HTML o XML: al comienzo (tras un BOM y blanco opcionales) o `<html`/`<body` en cualquier parte. */
-    private const MARCADO = '/^(?:\xEF\xBB\xBF)?' . self::BLANCO . '*<(?:!doctype|html|head|body|\?xml)'
-        . '|<(?:html|body)/i';
+    /** Blanco de varios bytes que se recorta, en UTF-8: el espacio duro (U+00A0) y el BOM (U+FEFF). */
+    private const BLANCO_DE_VARIOS_BYTES = ["\xC2\xA0", "\xEF\xBB\xBF"];
+
+    /**
+     * El mismo blanco, para una regex. Por bytes, sin `u`, para no fallar con UTF-8 inválido. Repítalo solo con un
+     * cuantificador posesivo (`*+`, `++`): sin JIT, un grupo con `*` agota el límite de recursión de PCRE con unos
+     * 20 000 caracteres en blanco.
+     */
+    private const BLANCO = '(?:[ \t\n\r\0\x0B\f]|\xC2\xA0|\xEF\xBB\xBF)';
+
+    /**
+     * Marcado HTML o XML: al comienzo, tras blanco opcional (BOM incluido), `<!doctype`, `<?xml` o la etiqueta
+     * `html`, `head` o `body`; o la etiqueta `html` o `body` en cualquier parte. La etiqueta tiene que terminar ahí
+     * (`<header>` y `<bodyguard>` no cuentan).
+     */
+    private const MARCADO = '/^' . self::BLANCO . '*+<(?:!doctype|\?xml|(?:html|head|body)(?=[\s>\/]))'
+        . '|<(?:html|body)(?=[\s>\/])/i';
 
     private const MENSAJE_SIN_TEXTO = 'La API respondió con un error sin mensaje.';
 
@@ -118,12 +132,63 @@ final class ClasificadorDeErrores
     }
 
     /**
-     * `$texto` sin el blanco del comienzo ni del final (espacio, `\t`, `\n`, `\r`, NUL, `\v`, `\f` y U+00A0). Lo usa
-     * también `ErrorDeApi`, para recortar igual en todo el SDK.
+     * `$texto` sin el blanco del comienzo ni del final (espacio, `\t`, `\n`, `\r`, NUL, `\v`, `\f`, U+00A0 y
+     * U+FEFF), como el `trim` de JavaScript donde importa. Lo usa también `ErrorDeApi`, para recortar igual en todo el
+     * SDK.
+     *
+     * Recorre los bytes en vez de usar una regex: es lineal y no puede fallar. Una regex que recorta el final prueba
+     * desde cada posición de una racha de blanco interior (cuadrática: 100 000 espacios entre dos letras tardan más de
+     * un minuto sin JIT), y `preg_replace` devuelve `null` si agota un límite de PCRE.
      */
     public static function recortar(string $texto): string
     {
-        return preg_replace('/^' . self::BLANCO . '+|' . self::BLANCO . '+\z/', '', $texto) ?? $texto;
+        $inicio = 0;
+        $fin = strlen($texto);
+        while ($inicio < $fin) {
+            $largo = self::largoDelBlancoEn($texto, $inicio, $fin);
+            if ($largo === 0) {
+                break;
+            }
+            $inicio += $largo;
+        }
+        while ($fin > $inicio) {
+            $largo = self::largoDelBlancoAntesDe($texto, $inicio, $fin);
+            if ($largo === 0) {
+                break;
+            }
+            $fin -= $largo;
+        }
+        return substr($texto, $inicio, $fin - $inicio);
+    }
+
+    /** Cuántos bytes de blanco empiezan en `$posicion` (0 si ninguno), sin pasar de `$fin`. */
+    private static function largoDelBlancoEn(string $texto, int $posicion, int $fin): int
+    {
+        if (str_contains(self::BLANCO_DE_UN_BYTE, $texto[$posicion])) {
+            return 1;
+        }
+        foreach (self::BLANCO_DE_VARIOS_BYTES as $blanco) {
+            $largo = strlen($blanco);
+            if ($posicion + $largo <= $fin && substr($texto, $posicion, $largo) === $blanco) {
+                return $largo;
+            }
+        }
+        return 0;
+    }
+
+    /** Cuántos bytes de blanco terminan justo antes de `$fin` (0 si ninguno), sin pasar de `$inicio`. */
+    private static function largoDelBlancoAntesDe(string $texto, int $inicio, int $fin): int
+    {
+        if (str_contains(self::BLANCO_DE_UN_BYTE, $texto[$fin - 1])) {
+            return 1;
+        }
+        foreach (self::BLANCO_DE_VARIOS_BYTES as $blanco) {
+            $largo = strlen($blanco);
+            if ($fin - $largo >= $inicio && substr($texto, $fin - $largo, $largo) === $blanco) {
+                return $largo;
+            }
+        }
+        return 0;
     }
 
     /**
@@ -168,15 +233,15 @@ final class ClasificadorDeErrores
     /**
      * `$mensaje`, o `$porOmision` si está vacío o en blanco, o `$siEsHtml` si trae marcado HTML: `mensaje` nunca
      * queda vacío ni trae la página de un WAF o de un proxy.
+     *
+     * Si PCRE no puede decidir (`preg_match` devuelve `false` al agotar un límite), el texto se trata como marcado y
+     * se usa `$siEsHtml`: nunca se deja pasar el texto crudo sin revisar.
      */
     private static function legible(string $mensaje, string $porOmision, string $siEsHtml): string
     {
         if (self::recortar($mensaje) === '') {
             return $porOmision;
         }
-        if (preg_match(self::MARCADO, $mensaje) === 1) {
-            return $siEsHtml;
-        }
-        return $mensaje;
+        return preg_match(self::MARCADO, $mensaje) === 0 ? $mensaje : $siEsHtml;
     }
 }
