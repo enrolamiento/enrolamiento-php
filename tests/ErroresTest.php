@@ -1,0 +1,273 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Enrolamiento\Tests;
+
+use Enrolamiento\EnrolamientoError;
+use Enrolamiento\ErrorDeApi;
+use Enrolamiento\ErrorDeAutenticacion;
+use Enrolamiento\ErrorDeConexion;
+use Enrolamiento\ErrorDeConfiguracion;
+use Enrolamiento\ErrorDeFirma;
+use Enrolamiento\ErrorDeFramework;
+use Enrolamiento\ErrorDeLimite;
+use Enrolamiento\ErrorDeNegocio;
+use Enrolamiento\ErrorDeTiempoAgotado;
+use Enrolamiento\Interno\ClasificadorDeErrores;
+use PHPUnit\Framework\TestCase;
+
+final class ErroresTest extends TestCase
+{
+    private const OPERACION = 'certificaciones_v1_consultar';
+    private const GUIA = 'https://developers.enrolamiento.cl/docs/errores-y-reintentos/';
+
+    /**
+     * @param array<string,string> $cabeceras
+     */
+    private static function clasificar(int $status, array $cabeceras, string $cuerpo): ErrorDeApi
+    {
+        return ClasificadorDeErrores::clasificar(self::OPERACION, $status, $cabeceras, $cuerpo);
+    }
+
+    public function testLaJerarquiaEsLaDeLaGuia5(): void
+    {
+        self::assertTrue(is_subclass_of(EnrolamientoError::class, \RuntimeException::class));
+        foreach ([ErrorDeConfiguracion::class, ErrorDeConexion::class, ErrorDeFirma::class, ErrorDeApi::class] as $clase) {
+            self::assertSame(EnrolamientoError::class, get_parent_class($clase), $clase);
+        }
+        $familias = [
+            ErrorDeNegocio::class,
+            ErrorDeAutenticacion::class,
+            ErrorDeLimite::class,
+            ErrorDeTiempoAgotado::class,
+            ErrorDeFramework::class,
+        ];
+        foreach ($familias as $clase) {
+            self::assertSame(ErrorDeApi::class, get_parent_class($clase), $clase);
+        }
+    }
+
+    public function testCadaClaseEsUnEnrolamientoError(): void
+    {
+        $errores = [
+            new ErrorDeConfiguracion('Falta la opción «ambiente».'),
+            new ErrorDeConexion(self::OPERACION, false),
+            new ErrorDeFirma('La firma no corresponde.'),
+            new ErrorDeApi(self::OPERACION, 500, null, null, 'x', null, [], 'x'),
+            self::clasificar(409, [], ''),
+            self::clasificar(401, [], ''),
+            self::clasificar(504, [], ''),
+            self::clasificar(404, [], '{"Message":"x"}'),
+            self::clasificar(500, [], 'x'),
+        ];
+        foreach ($errores as $error) {
+            self::assertInstanceOf(EnrolamientoError::class, $error, $error::class);
+        }
+    }
+
+    public function test409SinCodigoEsErrorDeLimiteConReintentarEn60000Ms(): void
+    {
+        $error = self::clasificar(409, [], '');
+
+        self::assertInstanceOf(ErrorDeLimite::class, $error);
+        self::assertSame(60000, $error->reintentarEnMs);
+        self::assertSame(409, $error->status);
+        self::assertNull($error->codigo);
+        self::assertSame('Se excedió el número de pedidos permitido.', $error->mensaje);
+        self::assertSame(self::GUIA, $error->urlDeAyuda);
+        self::assertSame(self::OPERACION, $error->operacion);
+    }
+
+    public function test409ConCodigoEsNegocio(): void
+    {
+        $error = self::clasificar(409, ['X-Codigo-Error' => 'CERT_EN_PROCESO'], 'CERT_EN_PROCESO:Hay un proceso en curso.');
+
+        self::assertInstanceOf(ErrorDeNegocio::class, $error);
+        self::assertSame('CERT_EN_PROCESO', $error->codigo);
+        self::assertSame('Hay un proceso en curso.', $error->mensaje);
+    }
+
+    public function test401EsErrorDeAutenticacion(): void
+    {
+        $sinCuerpo = self::clasificar(401, [], '');
+        $conMessage = self::clasificar(401, [], '{"Message":"Authorization has been denied for this request."}');
+
+        self::assertInstanceOf(ErrorDeAutenticacion::class, $sinCuerpo);
+        self::assertSame('La API rechazó las credenciales.', $sinCuerpo->mensaje);
+        self::assertInstanceOf(ErrorDeAutenticacion::class, $conMessage);
+        self::assertSame('Authorization has been denied for this request.', $conMessage->mensaje);
+    }
+
+    public function test504SinCodigoEsTiempoAgotadoYConCodigoEsNegocio(): void
+    {
+        $sinCodigo = self::clasificar(504, [], '<html>Gateway Timeout</html>');
+        $conCodigo = self::clasificar(504, ['X-Codigo-Error' => 'SII_ERROR_CXN'], 'SII_ERROR_CXN:El SII no respondió.');
+
+        self::assertInstanceOf(ErrorDeTiempoAgotado::class, $sinCodigo);
+        self::assertSame(
+            'La capa de entrada cortó el pedido a los 60 segundos; el pedido puede seguir en curso.',
+            $sinCodigo->mensaje,
+        );
+        self::assertInstanceOf(ErrorDeNegocio::class, $conCodigo);
+        self::assertSame('SII_ERROR_CXN', $conCodigo->codigo);
+    }
+
+    public function testCodigoEnCabeceraConSubcodigoEnElCuerpo(): void
+    {
+        $error = self::clasificar(500, ['X-Codigo-Error' => 'CAF_UNKNOWN'], 'CAF_UNKNOWN:SUB:texto');
+
+        self::assertInstanceOf(ErrorDeNegocio::class, $error);
+        self::assertSame('CAF_UNKNOWN', $error->codigo);
+        self::assertSame('SUB', $error->subcodigo);
+        self::assertSame('texto', $error->mensaje);
+        self::assertSame(self::GUIA . '#error-CAF_UNKNOWN', $error->urlDeAyuda);
+        self::assertSame(self::OPERACION . ' (HTTP 500) CAF_UNKNOWN:SUB: texto', $error->getMessage());
+    }
+
+    public function testCodigoEnCabeceraYCuerpoSinElCodigo(): void
+    {
+        $error = self::clasificar(500, ['X-Codigo-Error' => 'UKN'], 'Error desconocido del SII.');
+
+        self::assertSame('UKN', $error->codigo);
+        self::assertNull($error->subcodigo);
+        self::assertSame('Error desconocido del SII.', $error->mensaje);
+    }
+
+    public function testReintentableSeNormalizaYUnValorDesconocidoEsNull(): void
+    {
+        $si = self::clasificar(500, ['X-Codigo-Error' => 'SII_ERROR_CXN', 'X-Reintentable' => ' SI '], 'SII_ERROR_CXN:x');
+        $talvez = self::clasificar(500, ['X-Codigo-Error' => 'UKN', 'X-Reintentable' => 'talvez'], 'UKN:x');
+        $desconocido = self::clasificar(500, ['x-codigo-error' => 'UKN', 'x-reintentable' => 'Desconocido'], 'UKN:x');
+
+        self::assertSame('si', $si->reintentable);
+        self::assertNull($talvez->reintentable);
+        self::assertSame('desconocido', $desconocido->reintentable);
+    }
+
+    public function testJsonConMessageSinCodigoEsErrorDeFramework(): void
+    {
+        $error = self::clasificar(404, [], '{"Message":"x"}');
+
+        self::assertInstanceOf(ErrorDeFramework::class, $error);
+        self::assertNull($error->codigo);
+        self::assertSame('x', $error->mensaje);
+    }
+
+    public function testJsonSinMessageOMalFormadoEsNegocioSinCodigo(): void
+    {
+        $sinMessage = self::clasificar(400, [], '{"error":"x"}');
+        $messageNoTexto = self::clasificar(400, [], '{"Message":1}');
+        $malFormado = self::clasificar(400, [], '{"Message":');
+
+        foreach ([$sinMessage, $messageNoTexto, $malFormado] as $error) {
+            self::assertSame(ErrorDeNegocio::class, $error::class);
+            self::assertNull($error->codigo);
+        }
+        self::assertSame('{"error":"x"}', $sinMessage->mensaje);
+    }
+
+    public function testCodigoSoloEnElCuerpo(): void
+    {
+        $sinSub = self::clasificar(500, [], 'RUT_INVALIDO:El RUT no es válido.');
+        $conSub = self::clasificar(500, [], "CERT_ERROR:CERT_REVOCADO:El certificado\nfue revocado.");
+
+        self::assertSame('RUT_INVALIDO', $sinSub->codigo);
+        self::assertNull($sinSub->subcodigo);
+        self::assertSame('El RUT no es válido.', $sinSub->mensaje);
+        self::assertSame('CERT_ERROR', $conSub->codigo);
+        self::assertSame('CERT_REVOCADO', $conSub->subcodigo);
+        self::assertSame("El certificado\nfue revocado.", $conSub->mensaje);
+    }
+
+    public function testElRestoEsNegocioSinCodigoConMensajeNuncaVacio(): void
+    {
+        $texto = self::clasificar(500, [], 'Ocurrió un error.');
+        $vacio = self::clasificar(500, [], '');
+        $blanco = self::clasificar(500, [], "  \n");
+
+        self::assertSame(ErrorDeNegocio::class, $texto::class);
+        self::assertNull($texto->codigo);
+        self::assertSame('Ocurrió un error.', $texto->mensaje);
+        self::assertSame('La API respondió con un error sin mensaje.', $vacio->mensaje);
+        self::assertSame('La API respondió con un error sin mensaje.', $blanco->mensaje);
+    }
+
+    public function test403ConHtmlEsNegocioSinCodigoYSinElHtmlEnElMensaje(): void
+    {
+        $cuerpo = "<html>\n<head><title>403 Forbidden</title></head>\n<body>Request blocked.</body>\n</html>";
+        $error = self::clasificar(403, ['Content-Type' => 'text/html'], $cuerpo);
+
+        self::assertSame(ErrorDeNegocio::class, $error::class);
+        self::assertNull($error->codigo);
+        self::assertNotSame('', trim($error->mensaje));
+        self::assertStringNotContainsStringIgnoringCase('<html', $error->mensaje);
+        self::assertStringNotContainsStringIgnoringCase('<html', $error->getMessage());
+        self::assertSame($cuerpo, $error->cuerpo);
+        self::assertSame(self::GUIA, $error->urlDeAyuda);
+    }
+
+    public function testHtmlConDoctypeOComoMensajeDeUnCodigoTampocoQuedaEnElMensaje(): void
+    {
+        $doctype = self::clasificar(502, [], "\n<!DOCTYPE html><html><body>Bad Gateway</body></html>");
+        $conCodigo = self::clasificar(500, ['X-Codigo-Error' => 'UKN'], '<html><body>x</body></html>');
+        $limite = self::clasificar(409, [], '<html><body>Too many</body></html>');
+
+        foreach ([$doctype, $conCodigo, $limite] as $error) {
+            self::assertStringNotContainsStringIgnoringCase('<html', $error->mensaje);
+            self::assertNotSame('', trim($error->mensaje));
+        }
+        self::assertSame('UKN', $conCodigo->codigo);
+        self::assertSame('Se excedió el número de pedidos permitido.', $limite->mensaje);
+    }
+
+    public function testLaUrlDeAyudaCodificaElCodigo(): void
+    {
+        $error = self::clasificar(500, ['X-Codigo-Error' => 'COD#1'], 'COD#1:x');
+
+        self::assertSame('COD#1', $error->codigo);
+        self::assertSame('x', $error->mensaje);
+        self::assertSame(self::GUIA . '#error-COD%231', $error->urlDeAyuda);
+    }
+
+    public function testLasCabecerasQuedanEnMinusculasYElCuerpoCompleto(): void
+    {
+        $error = self::clasificar(500, ['X-Codigo-Error' => 'UKN', 'Content-Type' => 'text/plain'], 'UKN:x');
+
+        self::assertSame(['x-codigo-error' => 'UKN', 'content-type' => 'text/plain'], $error->cabeceras);
+        self::assertSame('UKN:x', $error->cuerpo);
+    }
+
+    public function testUnCuerpoConUtf8InvalidoNoRompeLaClasificacion(): void
+    {
+        $error = self::clasificar(500, [], "{\"Message\":\"Pe\xF1alol\xE9n\"}");
+
+        self::assertInstanceOf(ErrorDeApi::class, $error);
+        self::assertNotSame('', trim($error->mensaje));
+    }
+
+    public function testErrorDeConexionTraeOperacionYTiempoAgotado(): void
+    {
+        $agotado = new ErrorDeConexion(self::OPERACION, true);
+        $red = new ErrorDeConexion(null, false);
+        $conDetalle = new ErrorDeConexion(self::OPERACION, false, 'revise los certificados de CA de PHP.');
+
+        self::assertSame(self::OPERACION, $agotado->operacion);
+        self::assertTrue($agotado->tiempoAgotado);
+        self::assertStringStartsWith(self::OPERACION . ': ', $agotado->getMessage());
+        self::assertStringContainsString('tiempo de espera', $agotado->getMessage());
+        self::assertNull($red->operacion);
+        self::assertFalse($red->tiempoAgotado);
+        self::assertNotSame('', $red->getMessage());
+        self::assertSame(self::OPERACION . ': revise los certificados de CA de PHP.', $conDetalle->getMessage());
+    }
+
+    public function testErrorDeApiNuncaTieneMensajeVacio(): void
+    {
+        $error = new ErrorDeApi(self::OPERACION, 200, null, null, '  ', null, ['X-A' => 'b'], '');
+
+        self::assertSame('La API respondió con un error sin mensaje.', $error->mensaje);
+        self::assertSame(['x-a' => 'b'], $error->cabeceras);
+        self::assertSame(self::OPERACION . ' (HTTP 200): La API respondió con un error sin mensaje.', $error->getMessage());
+    }
+}
