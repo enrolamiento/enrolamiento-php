@@ -11,7 +11,7 @@ updates:
       dev:
         dependency-type: development
 
-  # ci.yml fija las acciones por SHA con un comentario con su etiqueta (`# v7.0.1`):
+  # ci.yml y release.yml fijan las acciones por SHA con un comentario con su etiqueta (`# v7.0.1`):
   # Dependabot actualiza el SHA y el comentario juntos.
   - package-ecosystem: github-actions
     directory: /

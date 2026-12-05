@@ -84,6 +84,9 @@ junto con las dependencias de Composer (`.github/dependabot.yml`). Los jobs:
 - `windows` (PHP 8.1 y 8.5): `composer update`, las suites `unit` y `conformance`, y `tests/package`. Sin Prism ni
   Node: usa el `contract/catalog.json` commiteado.
 
+`.github/workflows/release.yml` publica una versión: se corre a mano y crea la etiqueta tras una aprobación. Cómo se
+usa está en [RELEASING.md](RELEASING.md).
+
 ## Los vectores de conformidad
 
 Las pruebas de conformidad (`tests/Conformance/`) leen los vectores de
@@ -145,6 +148,6 @@ Enrolamiento. Dónde se cumple cada una:
 | 7 | **Webhooks** | `src/Webhooks.php` (`Webhooks::verificar()`, `Webhooks::firmar()`); pruebas en `tests/WebhooksTest.php` y vectores en `tests/Conformance/WebhooksVectoresTest.php`. |
 | 8 | **Credenciales del entorno** | `src/Interno/Entorno.php` (`$_SERVER`, `$_ENV`, `getenv()`, leído en cada pedido); pruebas en `tests/EntornoTest.php` y `tests/PedidoTest.php`. |
 | 9 | **Sandbox** | `src/ClienteEnrolamiento.php` (`URL_DEL_SANDBOX`); pruebas en `tests/ConstantesTest.php` y, contra el sandbox de verdad, el grupo `sandbox` de `tests/Humo/HumoTest.php` (job `sandbox`, cada noche). El README lo enseña en «Probar sin cuenta» y «Probar su integración». |
-| 10 | **Publicación** | `.github/workflows/release.yml` y `RELEASING.md`, que llegan con la primera versión: la etiqueta `vX.Y.Z` la crea solo ese flujo, tras la aprobación del environment protegido `release`; Packagist publica cada etiqueta, y el flujo deja un borrador de GitHub Release con la sección del `CHANGELOG.md`. Hoy, `tests/package/` y el job `package` prueban lo que Composer instalaría. El commit de la 0.1.0 quita el aviso «Todavía no está en Packagist» del comienzo del README. |
+| 10 | **Publicación** | `.github/workflows/release.yml` y `RELEASING.md`: la etiqueta `vX.Y.Z` la crea solo ese flujo, con una GitHub App, tras la aprobación del environment protegido `release`; una regla de etiquetas de versión impide crearlas a cualquier otro. Packagist publica cada etiqueta, y el flujo deja un borrador de GitHub Release con la sección del `CHANGELOG.md` (`tools/release-notes.php`, probado en `tests/ReleaseNotesTest.php`). `tests/package/` y el job `package` prueban lo que Composer instalaría. El commit de la 0.1.0 quita el aviso «Todavía no está en Packagist» del comienzo del README. |
 | 11 | **Versión del contrato** | `src/ClienteEnrolamiento.php` (`VERSION`, y `User-Agent: enrolamiento-php/<VERSION>`), `src/Generated/Contrato.php` (`VERSION_DEL_CONTRATO`, generado) y `tools/generate.php` (`--check`); pruebas en `tests/ConstantesTest.php` y `tests/GeneradorTest.php`. La integración continua falla si regenerar el catálogo o el código da diff. |
 | 12 | **Conformidad** | `tests/Conformance/` (`Vectores.php` carga los archivos de `ENROLAMIENTO_VECTORES`): `webhooks.json`, `ambiente.json`, `parametros.json`, `errores.json` y `reintentos.json`, fijados a `vectors-v1` en la integración continua. |

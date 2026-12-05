@@ -1,0 +1,213 @@
+name: Release
+
+# Crea la etiqueta vX.Y.Z de una versión y su borrador de GitHub Release. Se corre a mano desde Actions sobre `main`,
+# con la versión (RELEASING.md).
+#
+# Packagist no tiene publicación de confianza (OIDC) ni versiones en espera: publica cada etiqueta que ve en este
+# repositorio, por el webhook de su integración con GitHub. Por eso la aprobación humana es la creación de la etiqueta,
+# y la etiqueta solo la crea este flujo:
+#
+# - `verify` comprueba, sobre el commit exacto que se va a etiquetar, todo lo que comprueba la integración continua,
+#   más que la versión sea ClienteEnrolamiento::VERSION y tenga su título con fecha en CHANGELOG.md. No ve ningún
+#   secreto: corre el código del repositorio y las dependencias que Composer resuelve en el momento.
+# - `tag` corre en el environment `release` y espera a un revisor obligatorio. No baja el repositorio ni corre su
+#   código: con la clave privada de la GitHub App (secreto del environment) pide un token de instalación de corta
+#   vida, crea con él la etiqueta anotada sobre el commit que `verify` probó y deja el borrador con la sección del
+#   CHANGELOG. Una regla de etiquetas de versión del repositorio impide crearlas, moverlas o borrarlas a todos salvo
+#   a esa App; el GITHUB_TOKEN de este flujo es de solo lectura.
+#
+# Nunca mueve una etiqueta: si `vX.Y.Z` ya existe, falla.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Versión X.Y.Z, sin la v: ClienteEnrolamiento::VERSION y un título fechado de CHANGELOG.md'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Una publicación a la vez; la segunda espera, no cancela a la primera.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  COMPOSER_NO_INTERACTION: '1'
+
+jobs:
+  verify:
+    name: Verify the commit to tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+      notas: ${{ steps.notas.outputs.notas }}
+    steps:
+      # El mensaje no repite la versión: todavía no se validó, y un valor cualquiera no va en un comando `::error::`.
+      - name: The version is X.Y.Z and the run is on main
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if ! [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo '::error::La versión tiene que ser X.Y.Z (por ejemplo 0.2.0), sin la v ni sufijos.'
+            exit 1
+          fi
+          if [ "$GITHUB_REF" != 'refs/heads/main' ]; then
+            echo '::error::Corra el flujo sobre main («Use workflow from: main»).'
+            exit 1
+          fi
+      # github.sha, no `main`: el commit de main al lanzar el flujo, el que muestra la ejecución. Si alguien pushea a
+      # main mientras tanto, se etiqueta igual lo que se probó.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Tested commit
+        id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      # Antes de probar nada. Sin credenciales: el repositorio es público. `tag` vuelve a fallar si la crea otro entre
+      # medio (la API no reemplaza una referencia que existe).
+      - name: The tag does not exist yet
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set +e
+          git ls-remote --exit-code --tags origin "refs/tags/v$VERSION"
+          estado=$?
+          set -e
+          if [ "$estado" -eq 0 ]; then
+            echo "::error::La etiqueta v$VERSION ya existe y no se mueve: publique otra versión (RELEASING.md)."
+            exit 1
+          fi
+          if [ "$estado" -ne 2 ]; then
+            echo '::error::No se pudo consultar las etiquetas del repositorio.'
+            exit 1
+          fi
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          extensions: curl, json
+          coverage: none
+          tools: composer:v2
+      - name: The CHANGELOG has the version with its date
+        env:
+          VERSION: ${{ inputs.version }}
+        run: php tools/release-notes.php --verificar "$VERSION"
+      # Antes de setup-node y de `composer update`: las dos salidas del job (el commit y las notas) quedan fijadas
+      # antes de que corran Node y las dependencias que Composer resuelve.
+      - name: Notes from the CHANGELOG section of the version
+        id: notas
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          php tools/release-notes.php "$VERSION" > "$RUNNER_TEMP/notas.md"
+          delimitador="NOTAS_$(openssl rand -hex 16)"
+          {
+            echo "notas<<$delimitador"
+            cat "$RUNNER_TEMP/notas.md"
+            echo "$delimitador"
+          } >> "$GITHUB_OUTPUT"
+      # Fijados a sus etiquetas, como en la CI.
+      - name: Conformance vectors (vectors-v1)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: enrolamiento/sdk-conformance
+          ref: vectors-v1
+          path: sdk-conformance
+          persist-credentials: false
+      - name: Catalog script (catalog-v1)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: enrolamiento/sdk-conformance
+          ref: catalog-v1
+          path: sdk-conformance-catalog
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      # Sin composer.lock (es una librería): `composer update`, como la CI. `composer install` haría lo mismo, con un
+      # aviso.
+      - name: Install dependencies
+        run: composer update --no-progress --prefer-dist
+      - name: The version is ClienteEnrolamiento::VERSION
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          sdk="$(php -r 'require "vendor/autoload.php"; echo Enrolamiento\ClienteEnrolamiento::VERSION;')"
+          if [ "$sdk" != "$VERSION" ]; then
+            echo "::error::La versión $VERSION no es ClienteEnrolamiento::VERSION ($sdk, src/ClienteEnrolamiento.php)."
+            exit 1
+          fi
+      - name: Validate composer.json
+        run: composer validate --strict
+      - name: Contract in canonical format
+        run: php tools/pull-contract.php --from contract/openapi.json && git diff --exit-code contract/openapi.json
+      - name: Catalog matches the contract
+        run: composer catalog && git diff --exit-code contract/catalog.json
+        env:
+          ENROLAMIENTO_CONFORMANCE: ${{ github.workspace }}/sdk-conformance-catalog
+      - name: Generated code matches the catalog
+        run: composer generate:check
+      - name: Tests (unit and conformance)
+        run: composer test
+        env:
+          ENROLAMIENTO_VECTORES: ${{ github.workspace }}/sdk-conformance/vectors
+      - name: README code blocks pass php -l
+        run: composer lint:readme
+      - name: Static analysis
+        run: composer stan
+
+  tag:
+    name: Tag and draft the release
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Espera a un revisor obligatorio. La clave de la App es un secreto de este environment: no existe antes de la
+    # aprobación ni en ningún otro job.
+    environment: release
+    steps:
+      # Fijada por commit: este paso recibe la clave privada de la App. El token que devuelve vence en una hora y el
+      # paso posterior de la acción lo revoca al terminar el job.
+      - name: Installation token of the release App
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          # Solo este repositorio y solo contenido, aunque la App llegue a estar instalada en otro.
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+      # Etiqueta anotada: primero el objeto de la etiqueta, después la referencia. Crear la referencia nunca reemplaza
+      # una que existe (la API responde 422), así que este paso no mueve una etiqueta. El commit es github.sha, el de
+      # la ejecución; tiene que ser el que `verify` bajó y probó.
+      - name: Create the annotated tag
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          VERSION: ${{ inputs.version }}
+          SHA: ${{ github.sha }}
+          SHA_PROBADO: ${{ needs.verify.outputs.sha }}
+        run: |
+          if [ "$SHA" != "$SHA_PROBADO" ]; then
+            echo "::error::El commit de la ejecución ($SHA) no es el que probó verify ($SHA_PROBADO)."
+            exit 1
+          fi
+          objeto="$(gh api "repos/$GITHUB_REPOSITORY/git/tags" \
+            -f tag="v$VERSION" -f message="enrolamiento/enrolamiento $VERSION" -f object="$SHA" -f type=commit \
+            --jq .sha)"
+          if ! gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/v$VERSION" -f sha="$objeto" --silent; then
+            echo "::error::No se pudo crear v$VERSION. Si ya existe, no se mueve: publique otra versión (RELEASING.md)."
+            exit 1
+          fi
+          echo "v$VERSION -> $SHA"
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          VERSION: ${{ inputs.version }}
+          NOTAS: ${{ needs.verify.outputs.notas }}
+        run: |
+          printf '%s\n' "$NOTAS" > "$RUNNER_TEMP/notas.md"
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "v$VERSION" --notes-file "$RUNNER_TEMP/notas.md"
