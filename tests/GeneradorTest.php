@@ -8,6 +8,7 @@ use Enrolamiento\ClienteEnrolamiento;
 use Enrolamiento\Generated\Contrato;
 use Enrolamiento\Generated\Operaciones;
 use Enrolamiento\Interno\Operacion;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -15,6 +16,17 @@ use PHPUnit\Framework\TestCase;
  */
 final class GeneradorTest extends TestCase
 {
+    /** @var list<string> Las carpetas temporales de la prueba; tearDown las borra. */
+    private array $temporales = [];
+
+    protected function tearDown(): void
+    {
+        foreach ($this->temporales as $carpeta) {
+            $this->borrar($carpeta);
+        }
+        $this->temporales = [];
+    }
+
     public function testLaVersionDelContratoEsLaDelCatalogo(): void
     {
         self::assertSame('1.19.0', Contrato::VERSION_DEL_CONTRATO);
@@ -80,7 +92,11 @@ final class GeneradorTest extends TestCase
 
     public function testLoGeneradoLlevaElEncabezadoDeNoEditar(): void
     {
-        foreach (['Operaciones.php', 'Contrato.php'] as $archivo) {
+        $archivos = $this->archivosPhp(__DIR__ . '/../src/Generated');
+        self::assertContains('Operaciones.php', $archivos);
+        self::assertContains('Contrato.php', $archivos);
+        self::assertContains('Enums/Ambiente.php', $archivos);
+        foreach ($archivos as $archivo) {
             $texto = (string) file_get_contents(__DIR__ . '/../src/Generated/' . $archivo);
             self::assertStringContainsString(
                 'Generado por tools/generate.php desde contract/catalog.json. No editar a mano',
@@ -97,33 +113,257 @@ final class GeneradorTest extends TestCase
         self::assertSame(0, $codigo, $salida);
     }
 
+    public function testGenerarEnOtraCarpetaDaLosMismosBytesQueLoCommiteado(): void
+    {
+        $carpeta = $this->carpetaTemporal();
+
+        [$salida, $codigo] = $this->correrGenerador('--salida=' . $carpeta);
+
+        self::assertSame(0, $codigo, $salida);
+        $commiteados = $this->archivosPhp(__DIR__ . '/../src/Generated');
+        self::assertSame($commiteados, $this->archivosPhp($carpeta));
+        foreach ($commiteados as $archivo) {
+            self::assertFileEquals(__DIR__ . '/../src/Generated/' . $archivo, $carpeta . '/' . $archivo, $archivo);
+        }
+    }
+
     public function testElCheckFallaSiLoGeneradoDifiere(): void
     {
-        $archivo = __DIR__ . '/../src/Generated/Contrato.php';
-        $original = (string) file_get_contents($archivo);
-        try {
-            file_put_contents($archivo, $original . "// cambio a mano\n");
-            [$salida, $codigo] = $this->correrGenerador('--check');
-        } finally {
-            file_put_contents($archivo, $original);
-        }
+        $carpeta = $this->copiaDeLoGenerado();
+        file_put_contents($carpeta . '/Enums/Set.php', "// cambio a mano\n", FILE_APPEND);
 
-        self::assertSame(1, $codigo);
-        self::assertStringContainsString('src/Generated/Contrato.php', $salida);
+        [$salida, $codigo] = $this->correrGenerador('--check', '--salida=' . $carpeta);
+
+        self::assertSame(1, $codigo, $salida);
+        self::assertStringContainsString($carpeta . '/Enums/Set.php', $salida);
+        self::assertStringNotContainsString('Contrato.php', $salida);
     }
 
     public function testElCheckFallaConUnArchivoQueElGeneradorNoEscribe(): void
     {
-        $sobrante = __DIR__ . '/../src/Generated/Sobrante.php';
-        try {
-            file_put_contents($sobrante, "<?php\n");
-            [$salida, $codigo] = $this->correrGenerador('--check');
-        } finally {
-            unlink($sobrante);
+        $carpeta = $this->copiaDeLoGenerado();
+        file_put_contents($carpeta . '/Sobrante.php', "<?php\n");
+
+        [$salida, $codigo] = $this->correrGenerador('--check', '--salida=' . $carpeta);
+
+        self::assertSame(1, $codigo, $salida);
+        self::assertStringContainsString($carpeta . '/Sobrante.php', $salida);
+        self::assertFileExists($carpeta . '/Sobrante.php');
+    }
+
+    public function testGenerarArreglaLoQueDifiereYBorraLoQueSobra(): void
+    {
+        $carpeta = $this->copiaDeLoGenerado();
+        file_put_contents($carpeta . '/Contrato.php', "// cambio a mano\n", FILE_APPEND);
+        file_put_contents($carpeta . '/Enums/Sobrante.php', "<?php\n");
+
+        [$salida, $codigo] = $this->correrGenerador('--salida=' . $carpeta);
+
+        self::assertSame(0, $codigo, $salida);
+        self::assertFileEquals(__DIR__ . '/../src/Generated/Contrato.php', $carpeta . '/Contrato.php');
+        self::assertFileDoesNotExist($carpeta . '/Enums/Sobrante.php');
+        [$salida, $codigo] = $this->correrGenerador('--check', '--salida=' . $carpeta);
+        self::assertSame(0, $codigo, $salida);
+    }
+
+    /**
+     * @return iterable<string, array{0: string}>
+     */
+    public static function versionesInvalidas(): iterable
+    {
+        yield 'cierra el comentario' => ['1.19.0 */ echo 1; /*'];
+        yield 'salto de línea' => ["1.19.0\n"];
+        yield 'comilla' => ["1.19.0'"];
+        yield 'sin parche' => ['1.19'];
+        yield 'con v' => ['v1.19.0'];
+        yield 'vacía' => [''];
+    }
+
+    #[DataProvider('versionesInvalidas')]
+    public function testUnaVersionDelContratoQueNoEsSemverSaleConDos(string $version): void
+    {
+        $catalogo = $this->catalogo();
+        $catalogo['versionDelContrato'] = $version;
+        $carpeta = $this->carpetaTemporal();
+
+        [$salida, $codigo] = $this->correrConCatalogo($catalogo, $carpeta);
+
+        self::assertSame(2, $codigo, $salida);
+        self::assertStringContainsString('versionDelContrato', $salida);
+        self::assertSame([], $this->archivosPhp($carpeta));
+    }
+
+    public function testUnaVersionConPrereleaseSeAcepta(): void
+    {
+        $catalogo = $this->catalogo();
+        $catalogo['versionDelContrato'] = '2.0.0-rc.1';
+        $carpeta = $this->carpetaTemporal();
+
+        [$salida, $codigo] = $this->correrConCatalogo($catalogo, $carpeta);
+
+        self::assertSame(0, $codigo, $salida);
+        self::assertStringContainsString("VERSION_DEL_CONTRATO = '2.0.0-rc.1';", (string) file_get_contents($carpeta . '/Contrato.php'));
+    }
+
+    public function testUnEnumConNombreReservadoLlevaElSufijoEnum(): void
+    {
+        $catalogo = $this->catalogo();
+        $catalogo['enums'][] = ['nombre' => 'List', 'descripcion' => null, 'valores' => [
+            ['nombre' => 'Uno', 'valor' => 1, 'descripcion' => null],
+        ]];
+        $carpeta = $this->carpetaTemporal();
+
+        [$salida, $codigo] = $this->correrConCatalogo($catalogo, $carpeta);
+
+        self::assertSame(0, $codigo, $salida);
+        self::assertFileDoesNotExist($carpeta . '/Enums/List.php');
+        $texto = (string) file_get_contents($carpeta . '/Enums/ListEnum.php');
+        self::assertStringContainsString('final class ListEnum', $texto);
+        self::assertStringContainsString('public const UNO = 1;', $texto);
+        $this->assertPhpValido($carpeta . '/Enums/ListEnum.php');
+    }
+
+    public function testLasDescripcionesNoCierranElComentario(): void
+    {
+        $catalogo = $this->catalogo();
+        $catalogo['enums'][] = ['nombre' => 'Peligroso', 'descripcion' => "Uno */ echo 'x'; /*\nDos", 'valores' => [
+            ['nombre' => 'Valor', 'valor' => 7, 'descripcion' => "Tres */ exit(9);\r\nCuatro"],
+        ]];
+        $carpeta = $this->carpetaTemporal();
+
+        [$salida, $codigo] = $this->correrConCatalogo($catalogo, $carpeta);
+
+        self::assertSame(0, $codigo, $salida);
+        $archivo = $carpeta . '/Enums/Peligroso.php';
+        $this->assertPhpValido($archivo);
+        $texto = (string) file_get_contents($archivo);
+        self::assertStringContainsString(" * Uno *\\/ echo 'x'; /*\n * Dos\n", $texto);
+        self::assertStringContainsString("     * Tres *\\/ exit(9);\n     * Cuatro\n", $texto);
+        self::assertSame(1, substr_count($texto, 'public const '));
+    }
+
+    /**
+     * @return iterable<string, array{0: array<string, mixed>, 1: string}>
+     */
+    public static function enumsInvalidos(): iterable
+    {
+        $valor = ['nombre' => 'Uno', 'valor' => 1, 'descripcion' => null];
+        yield 'nombre que no es identificador' => [['nombre' => 'Mal-Nombre', 'descripcion' => null, 'valores' => [$valor]], 'Mal-Nombre'];
+        yield 'valor que no es entero' => [['nombre' => 'Texto', 'descripcion' => null, 'valores' => [
+            ['nombre' => 'Uno', 'valor' => 'uno', 'descripcion' => null],
+        ]], 'Texto'];
+        yield 'dos valores con la misma constante' => [['nombre' => 'Doble', 'descripcion' => null, 'valores' => [
+            ['nombre' => 'EnProgreso', 'valor' => 1, 'descripcion' => null],
+            ['nombre' => 'En_Progreso', 'valor' => 2, 'descripcion' => null],
+        ]], 'EN_PROGRESO'];
+        yield 'constante class' => [['nombre' => 'Clase', 'descripcion' => null, 'valores' => [
+            ['nombre' => 'Class', 'valor' => 1, 'descripcion' => null],
+        ]], 'CLASS'];
+        yield 'descripción que no es texto' => [['nombre' => 'Desc', 'descripcion' => 3, 'valores' => [$valor]], 'Desc'];
+        yield 'nombre repetido sin distinguir mayúsculas' => [['nombre' => 'ambiente', 'descripcion' => null, 'valores' => [$valor]], 'ambiente'];
+    }
+
+    /**
+     * @param array<string, mixed> $enum
+     */
+    #[DataProvider('enumsInvalidos')]
+    public function testUnEnumInvalidoSaleConDos(array $enum, string $mencion): void
+    {
+        $catalogo = $this->catalogo();
+        $catalogo['enums'][] = $enum;
+        $carpeta = $this->carpetaTemporal();
+
+        [$salida, $codigo] = $this->correrConCatalogo($catalogo, $carpeta);
+
+        self::assertSame(2, $codigo, $salida);
+        self::assertStringContainsString($mencion, $salida);
+        self::assertSame([], $this->archivosPhp($carpeta));
+    }
+
+    public function testUnArgumentoDesconocidoSaleConDos(): void
+    {
+        [$salida, $codigo] = $this->correrGenerador('--salida');
+
+        self::assertSame(2, $codigo, $salida);
+        self::assertStringContainsString('Uso:', $salida);
+    }
+
+    private function carpetaTemporal(): string
+    {
+        $carpeta = sys_get_temp_dir() . '/enrolamiento-generador-' . bin2hex(random_bytes(6));
+        self::assertTrue(mkdir($carpeta, 0777, true));
+        $this->temporales[] = $carpeta;
+
+        return $carpeta;
+    }
+
+    private function copiaDeLoGenerado(): string
+    {
+        $carpeta = $this->carpetaTemporal();
+        foreach ($this->archivosPhp(__DIR__ . '/../src/Generated') as $archivo) {
+            $destino = $carpeta . '/' . $archivo;
+            if (!is_dir(dirname($destino))) {
+                mkdir(dirname($destino), 0777, true);
+            }
+            self::assertTrue(copy(__DIR__ . '/../src/Generated/' . $archivo, $destino));
         }
 
-        self::assertSame(1, $codigo);
-        self::assertStringContainsString('src/Generated/Sobrante.php', $salida);
+        return $carpeta;
+    }
+
+    private function borrar(string $ruta): void
+    {
+        if (is_dir($ruta) && !is_link($ruta)) {
+            foreach ((array) scandir($ruta) as $nombre) {
+                if ($nombre !== '.' && $nombre !== '..') {
+                    $this->borrar($ruta . '/' . $nombre);
+                }
+            }
+            rmdir($ruta);
+        } elseif (file_exists($ruta) || is_link($ruta)) {
+            unlink($ruta);
+        }
+    }
+
+    /**
+     * @return list<string> Los .php bajo la carpeta, relativos a ella, ordenados.
+     */
+    private function archivosPhp(string $carpeta): array
+    {
+        $archivos = [];
+        $iterador = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($carpeta, \FilesystemIterator::SKIP_DOTS));
+        foreach ($iterador as $archivo) {
+            if ($archivo instanceof \SplFileInfo && $archivo->isFile() && $archivo->getExtension() === 'php') {
+                $archivos[] = substr($archivo->getPathname(), strlen($carpeta) + 1);
+            }
+        }
+        sort($archivos, SORT_STRING);
+
+        return $archivos;
+    }
+
+    private function assertPhpValido(string $archivo): void
+    {
+        $proceso = proc_open([PHP_BINARY, '-l', $archivo], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $tuberias);
+        self::assertIsResource($proceso);
+        $salida = (string) stream_get_contents($tuberias[1]) . (string) stream_get_contents($tuberias[2]);
+        fclose($tuberias[1]);
+        fclose($tuberias[2]);
+
+        self::assertSame(0, proc_close($proceso), $salida);
+    }
+
+    /**
+     * @param array<string, mixed> $catalogo
+     *
+     * @return array{0: string, 1: int}
+     */
+    private function correrConCatalogo(array $catalogo, string $salida): array
+    {
+        $ruta = $this->carpetaTemporal() . '/catalog.json';
+        file_put_contents($ruta, json_encode($catalogo, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+
+        return $this->correrGenerador('--catalogo=' . $ruta, '--salida=' . $salida);
     }
 
     /**
@@ -131,7 +371,7 @@ final class GeneradorTest extends TestCase
      */
     private function correrGenerador(string ...$argumentos): array
     {
-        $comando = array_merge([PHP_BINARY, __DIR__ . '/../tools/generate.php'], $argumentos);
+        $comando = [PHP_BINARY, __DIR__ . '/../tools/generate.php', ...array_values($argumentos)];
         $proceso = proc_open($comando, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $tuberias);
         self::assertIsResource($proceso);
         $salida = (string) stream_get_contents($tuberias[1]) . (string) stream_get_contents($tuberias[2]);
@@ -150,11 +390,11 @@ final class GeneradorTest extends TestCase
     }
 
     /**
-     * @return array{operaciones: list<array<string,mixed>>}
+     * @return array{operaciones: list<array<string,mixed>>, enums: list<array<string,mixed>>, versionDelContrato: string}
      */
     private function catalogo(): array
     {
-        /** @var array{operaciones: list<array<string,mixed>>} */
+        /** @var array{operaciones: list<array<string,mixed>>, enums: list<array<string,mixed>>, versionDelContrato: string} */
         return json_decode((string) file_get_contents(__DIR__ . '/../contract/catalog.json'), true, 512, JSON_THROW_ON_ERROR);
     }
 }

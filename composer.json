@@ -27,6 +27,7 @@
     },
     "require-dev": {
         "nyholm/psr7": "^1.8",
+        "phpstan/phpdoc-parser": "^2.0",
         "phpstan/phpstan": "^2.0",
         "phpunit/phpunit": "^10.5 || ^11.5 || ^12.0"
     },
@@ -42,7 +43,10 @@
     "autoload-dev": {
         "psr-4": {
             "Enrolamiento\\Tests\\": "tests/"
-        }
+        },
+        "classmap": [
+            "tools/generator/"
+        ]
     },
     "config": {
         "sort-packages": true,

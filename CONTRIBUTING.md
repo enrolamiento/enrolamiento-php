@@ -2,7 +2,7 @@
 
 > **En construcción.** Este archivo describe el repositorio como quedará en la 0.1.0. Hoy existen el contrato, el
 > catálogo, `tools/pull-contract.php`, el generador de las operaciones (`tools/generate.php`, `composer generate`,
-> `composer generate:check` y `src/Generated/`, todavía sin grupos ni enums), los transportes curl y PSR-18, los
+> `composer generate:check` y `src/Generated/`, con los enums y todavía sin grupos), los transportes curl y PSR-18, los
 > reintentos, las pruebas de conformidad de `webhooks.json`, `ambiente.json`, `parametros.json`, `errores.json` y
 > `reintentos.json`, y la configuración de PHPUnit y PHPStan. Todavía no existen: la integración continua
 > (`.github/workflows/`) ni la etiqueta `catalog-v1` de `sdk-conformance`. Lo mismo vale para varios archivos de la tabla de «Las doce decisiones». Este
@@ -63,6 +63,8 @@ composer generate                                                  # 3. catálog
    necesita Node.
 3. `composer generate` (`tools/generate.php`) escribe `src/Generated/` desde el catálogo, sin leer el contrato.
    `composer generate:check` no escribe nada y sale con 1 si regenerar produce un diff.
+   `--salida=<carpeta>` y `--catalogo=<ruta>` cambian dónde escribe y qué catálogo lee: las pruebas generan en una
+   carpeta temporal y nunca tocan `src/Generated/`.
 
 Revise el diff de los tres y publique una versión con su entrada en `CHANGELOG.md`. La integración continua
 regenera el catálogo y el código y falla si hay diferencias con lo commiteado.
