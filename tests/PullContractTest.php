@@ -45,17 +45,46 @@ final class PullContractTest extends TestCase
         $salida = $this->carpeta . '/salida.json';
         file_put_contents(
             $entrada,
-            '{"openapi":"3.1.0","paths":{"/v1/b":{},"/v1/a":{"200":[],"x":"ñ/é"}},"info":{"version":"9.9.9"}}',
+            '{"openapi":"3.1.0","paths":{"/v1/b":{},"/v1/a":{"x":"ñ/é","200":[],"110":1,"33":2,"033":3,"1a":4}},'
+                . '"info":{"version":"9.9.9"}}',
         );
 
         [$codigo] = $this->correr('--from', $entrada, '--out', $salida);
 
+        // Como JSON.stringify: primero las claves que son índices de arreglo («33», «110», «200»), en orden
+        // numérico; después las demás («033», «1a», «x»), ordenadas como texto.
         self::assertSame(0, $codigo);
         self::assertSame(
             "{\n  \"info\": {\n    \"version\": \"9.9.9\"\n  },\n  \"openapi\": \"3.1.0\",\n  \"paths\": {\n"
-                . "    \"/v1/a\": {\n      \"200\": [],\n      \"x\": \"ñ/é\"\n    },\n    \"/v1/b\": {}\n  }\n}\n",
+                . "    \"/v1/a\": {\n      \"33\": 2,\n      \"110\": 1,\n      \"200\": [],\n      \"033\": 3,\n"
+                . "      \"1a\": 4,\n      \"x\": \"ñ/é\"\n    },\n    \"/v1/b\": {}\n  }\n}\n",
             file_get_contents($salida),
         );
+    }
+
+    public function testUnaRespuestaQueNoEsJsonDiceDeDondeVinoSinEscribir(): void
+    {
+        $entrada = $this->carpeta . '/entrada.html';
+        $salida = $this->carpeta . '/salida.json';
+        file_put_contents($entrada, '<html><body>403 Forbidden</body></html>');
+
+        [$codigo, $error] = $this->correr('--from', $entrada, '--out', $salida);
+
+        self::assertSame(1, $codigo);
+        self::assertStringContainsString($entrada . ' no devolvió JSON (', $error);
+        self::assertFileDoesNotExist($salida);
+    }
+
+    public function testNoDejaElArchivoTemporalYReemplazaElDestino(): void
+    {
+        $salida = $this->carpeta . '/openapi.json';
+        file_put_contents($salida, 'contenido viejo');
+
+        [$codigo] = $this->correr('--from', __DIR__ . '/../contract/openapi.json', '--out', $salida);
+
+        self::assertSame(0, $codigo);
+        self::assertSame(file_get_contents(__DIR__ . '/../contract/openapi.json'), file_get_contents($salida));
+        self::assertFileDoesNotExist($salida . '.tmp');
     }
 
     public function testRechazaLoQueNoEsOpenApi31SinEscribir(): void

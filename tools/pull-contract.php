@@ -69,9 +69,11 @@ function bajar(string $url): string
 }
 
 /**
- * Copia el valor con las claves de cada objeto ordenadas como `Array.prototype.sort()` de JavaScript (por unidades
- * UTF-16, que para estas claves es el orden de los bytes); los arreglos conservan su orden. Los objetos siguen siendo
- * objetos, para que `{}` no salga como `[]`.
+ * Copia el valor con las claves de cada objeto en el orden en que las escribe `JSON.stringify` tras el
+ * `Object.keys(valor).sort()` de Node: primero las claves que son índices de arreglo en JavaScript, en orden numérico
+ * (un objeto de JavaScript las recorre así sin importar el orden en que se agregaron); después las demás, ordenadas
+ * como texto (por unidades UTF-16, que para estas claves es el orden de los bytes). Los arreglos conservan su orden.
+ * Los objetos siguen siendo objetos, para que `{}` no salga como `[]`.
  */
 function ordenarClaves(mixed $valor): mixed
 {
@@ -81,7 +83,11 @@ function ordenarClaves(mixed $valor): mixed
     if ($valor instanceof stdClass) {
         $propiedades = get_object_vars($valor);
         $claves = array_map('strval', array_keys($propiedades));
-        sort($claves, SORT_STRING);
+        $indices = array_values(array_filter($claves, esIndiceDeArreglo(...)));
+        $otras = array_values(array_filter($claves, static fn (string $c): bool => !esIndiceDeArreglo($c)));
+        usort($indices, static fn (string $a, string $b): int => (int) $a <=> (int) $b);
+        sort($otras, SORT_STRING);
+        $claves = array_merge($indices, $otras);
         $ordenado = new stdClass();
         foreach ($claves as $clave) {
             $ordenado->{$clave} = ordenarClaves($propiedades[$clave]);
@@ -91,6 +97,16 @@ function ordenarClaves(mixed $valor): mixed
     }
 
     return $valor;
+}
+
+/**
+ * Si JavaScript trata la clave como índice de arreglo: un entero canónico (sin ceros a la izquierda ni signo) menor
+ * que 2^32 − 1.
+ */
+function esIndiceDeArreglo(string $clave): bool
+{
+    return preg_match('/^(0|[1-9][0-9]*)$/', $clave) === 1
+        && (strlen($clave) < 10 || (strlen($clave) === 10 && strcmp($clave, '4294967295') < 0));
 }
 
 /**
@@ -114,6 +130,28 @@ function comoNode(mixed $valor): string
     ) ?? throw new RuntimeException('no se pudo cambiar la sangría');
 }
 
+/**
+ * Escribe en `<destino>.tmp` y lo renombra sobre el destino: si algo falla a medio camino, el contrato anterior
+ * queda intacto y no queda el temporal.
+ */
+function escribirAtomico(string $destino, string $contenido): void
+{
+    $temporal = $destino . '.tmp';
+    try {
+        $escritos = file_put_contents($temporal, $contenido);
+        if ($escritos !== strlen($contenido)) {
+            throw new RuntimeException("no se pudo escribir {$temporal}");
+        }
+        if (!rename($temporal, $destino)) {
+            throw new RuntimeException("no se pudo reemplazar {$destino}");
+        }
+    } finally {
+        if (is_file($temporal)) {
+            unlink($temporal);
+        }
+    }
+}
+
 /** @param list<string> $args */
 function main(array $args): void
 {
@@ -130,7 +168,11 @@ function main(array $args): void
         $texto = bajar($desde);
     }
 
-    $contrato = json_decode($texto, false, 512, JSON_THROW_ON_ERROR);
+    try {
+        $contrato = json_decode($texto, false, 512, JSON_THROW_ON_ERROR);
+    } catch (JsonException $e) {
+        throw new RuntimeException("{$desde} no devolvió JSON ({$e->getMessage()})", 0, $e);
+    }
     $version = $contrato instanceof stdClass ? ($contrato->openapi ?? null) : null;
     if (!is_string($version) || preg_match('/^3\.1(\.|$)/', $version) !== 1) {
         throw new RuntimeException(sprintf(
@@ -144,9 +186,7 @@ function main(array $args): void
     if (!is_dir($carpeta) && !mkdir($carpeta, 0777, true) && !is_dir($carpeta)) {
         throw new RuntimeException("no se pudo crear {$carpeta}");
     }
-    if (file_put_contents($destino, comoNode(ordenarClaves($contrato)) . "\n") === false) {
-        throw new RuntimeException("no se pudo escribir {$destino}");
-    }
+    escribirAtomico($destino, comoNode(ordenarClaves($contrato)) . "\n");
     $versionDelContrato = $contrato->info->version ?? '?';
     fwrite(STDOUT, "{$destino} escrito desde {$desde} (versión {$versionDelContrato})\n");
 }

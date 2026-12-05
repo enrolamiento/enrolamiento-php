@@ -1,5 +1,12 @@
 # Desarrollo
 
+> **En construcción.** Este archivo describe el repositorio como quedará en la 0.1.0. Hoy existen el contrato, el
+> catálogo, `tools/pull-contract.php`, la configuración de PHPUnit y PHPStan y las primeras pruebas. Todavía no
+> existen: la integración continua (`.github/workflows/`), el generador (`tools/generate.php`, y con él `composer
+> generate`, `composer generate:check` y `src/Generated/`), las pruebas de conformidad (`tests/Conformance/`) ni la
+> etiqueta `catalog-v1` de `sdk-conformance`. Lo mismo vale para varios archivos de la tabla de «Las doce
+> decisiones». Este archivo se reescribe antes de publicar.
+
 Cómo trabajar en este repositorio. Requiere PHP 8.1 o posterior con `ext-curl` y `ext-json`, y Composer 2. Node 22
 solo hace falta para regenerar el catálogo cuando cambia el contrato (ver «El código generado»).
 
@@ -63,8 +70,8 @@ regenera el catálogo y el código y falla si hay diferencias con lo commiteado.
 
 Este SDK cumple las doce decisiones de la
 [guía de diseño](https://github.com/enrolamiento/sdk-conformance/blob/main/GUIDELINES.md) de los SDK de
-Enrolamiento. Mientras el SDK está en construcción, la tabla nombra los archivos que cumplen cada decisión; los que
-todavía no existen llegan antes de la 0.1.0.
+Enrolamiento. Mientras el SDK está en construcción, la tabla nombra los archivos que cumplirán cada decisión (ver el
+aviso del comienzo).
 
 | # | Decisión | Dónde se cumple |
 |---|---|---|

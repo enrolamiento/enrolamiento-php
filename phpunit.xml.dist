@@ -11,6 +11,8 @@
         <testsuite name="unit">
             <directory>tests</directory>
             <exclude>tests/Conformance</exclude>
+            <exclude>tests/Humo</exclude>
+            <exclude>tests/package</exclude>
         </testsuite>
         <testsuite name="conformance">
             <directory>tests/Conformance</directory>
