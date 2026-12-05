@@ -443,6 +443,40 @@ final class WebhooksTest extends TestCase
         Webhooks::verificar(self::cuerpo(), $cabeceras, self::opciones());
     }
 
+    /**
+     * Funciones de cabeceras con otra forma: su error no sale tal cual (guía 5, «también ante un argumento con otra
+     * forma»), porque podría traer el secreto o el cuerpo.
+     *
+     * @return array<string, array{0: callable}>
+     */
+    public static function funcionesDeCabecerasConOtraForma(): array
+    {
+        return [
+            'con dos parámetros' => [static fn (string $a, string $b): ?string => null],
+            'que recibe un entero' => [static fn (int $a): ?string => null],
+            'el nombre de una función sin parámetros' => ['time'],
+            'que lanza su propia excepción' => [
+                static fn (string $nombre): ?string => throw new \RuntimeException('secreto-sembrado'),
+            ],
+            'que devuelve un entero' => [static fn (string $nombre): int => 7],
+            'que devuelve false' => [static fn (string $nombre): bool => false],
+            'que devuelve un objeto' => [static fn (string $nombre): object => new \stdClass()],
+        ];
+    }
+
+    #[DataProvider('funcionesDeCabecerasConOtraForma')]
+    public function testUnaFuncionDeCabecerasConOtraFormaLanzaErrorDeConfiguracion(callable $cabeceras): void
+    {
+        try {
+            Webhooks::verificar(self::cuerpo(), $cabeceras, self::opciones());
+            self::fail('verificar() debió lanzar ErrorDeConfiguracion.');
+        } catch (ErrorDeConfiguracion $error) {
+            self::assertStringContainsString('la función de cabeceras', $error->getMessage());
+            self::assertStringNotContainsString('secreto-sembrado', $error->getMessage());
+            self::assertNull($error->getPrevious());
+        }
+    }
+
     public function testLaFirmaEnMayusculasNoCorresponde(): void
     {
         $cabeceras = ['X-Enrolamiento-Fecha' => self::FECHA, 'X-Enrolamiento-Firma' => strtoupper(self::FIRMA)];

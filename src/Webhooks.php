@@ -162,7 +162,7 @@ final class Webhooks
         if (is_array($cabeceras) && !is_callable($cabeceras)) {
             $valor = self::buscarCabecera($cabeceras, $nombre);
         } else {
-            $valor = $cabeceras($nombre);
+            $valor = self::llamarFuncionDeCabeceras($cabeceras, $nombre);
         }
         if (is_array($valor)) {
             $valor = $valor === [] ? null : $valor[array_key_first($valor)];
@@ -173,6 +173,30 @@ final class Webhooks
         }
 
         return $texto;
+    }
+
+    /**
+     * Llama a la función de cabeceras del integrador. Se convierte en `ErrorDeConfiguracion`, con un mensaje fijo y sin
+     * `previous` (guía 5), lo que lance sin ser del SDK: un `ArgumentCountError` o un `TypeError` de una función con
+     * otra forma, o su propia excepción. Lo mismo vale si devuelve algo que no es texto, `null` ni una lista. El error
+     * original podría traer el secreto o el cuerpo.
+     */
+    private static function llamarFuncionDeCabeceras(#[\SensitiveParameter] callable $cabeceras, string $nombre): mixed
+    {
+        $mensaje = 'Webhooks::verificar: la función de cabeceras falló; debe recibir el nombre de la cabecera y '
+            . 'devolver su valor o null.';
+        try {
+            $valor = $cabeceras($nombre);
+        } catch (EnrolamientoError $error) {
+            throw $error;
+        } catch (\Throwable) {
+            throw new ErrorDeConfiguracion($mensaje);
+        }
+        if ($valor !== null && !is_string($valor) && !is_array($valor)) {
+            throw new ErrorDeConfiguracion($mensaje);
+        }
+
+        return $valor;
     }
 
     /**
