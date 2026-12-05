@@ -120,7 +120,8 @@ includes:
 
 Cada método devuelve el JSON de la respuesta 200 como arreglo asociativo, con los nombres del contrato
 (`$certificacion['Estado']`, `$cafs['Cafs']`), o un texto, un entero o un booleano cuando la operación responde eso
-(`caf->descargar` devuelve el XML del CAF; `certificados->validar`, `true`). Devuelve `null` si la respuesta 2xx
+(`caf->descargar` y `caf->reobtener` devuelven el XML del CAF en base64: decodifíquelo con `base64_decode`;
+`certificados->validar`, `true`). Devuelve `null` si la respuesta 2xx
 llegó vacía.
 
 **Lea cada campo con `??`**, por ejemplo `$estadisticas['Total'] ?? 0`. Hoy el contrato no marca como obligatorio
@@ -273,8 +274,8 @@ se cortó sin respuesta (`ErrorDeConexion`), si la capa de entrada respondió 50
 o si llegó un 2xx que el SDK no puede leer (un `ErrorDeApi` con `status` menor que 300, como una página HTML del
 SII). Ese pedido puede seguir en curso: anote que hay una revisión pendiente y, en una corrida posterior, pasado más
 de un minuto, revise con `caf->reobtener()` sin `folioInicial`, que devuelve el último CAF timbrado para ese RUT y
-tipo de documento. Compare su `FolioInicial` con el último que usted tenía, y vuelva a descargar solo si no hay uno
-nuevo:
+tipo de documento, en base64. Decodifíquelo, compare su `FolioInicial` (el `<D>` de `<RNG>`) con el último que usted
+tenía, y vuelva a descargar solo si no hay uno nuevo:
 
 ```php
 <?php
@@ -289,10 +290,21 @@ use Enrolamiento\ErrorDeApi;
 use Enrolamiento\ErrorDeConexion;
 use Enrolamiento\ErrorDeTiempoAgotado;
 
-/** El FolioInicial de un CAF: el `<D>` de su rango, `<RNG><D>…</D><H>…</H></RNG>`. */
-function folioInicial(string $caf): ?int
+/**
+ * El FolioInicial de un CAF: el `<D>` de su rango, `<RNG><D>…</D><H>…</H></RNG>`. La API responde el XML del CAF
+ * en base64. Devuelve 0 si la respuesta está vacía (no hay CAF timbrado) y null si no se puede leer.
+ */
+function folioInicial(?string $caf): ?int
 {
-    return preg_match('#<RNG>\s*<D>(\d+)</D>#', $caf, $coincidencia) === 1 ? (int) $coincidencia[1] : null;
+    if ($caf === null || $caf === '') {
+        return 0;
+    }
+    $xml = base64_decode($caf, true);
+    if ($xml === false || preg_match('#<RNG>\s*<D>(\d+)</D>#', $xml, $coincidencia) !== 1) {
+        return null;
+    }
+
+    return (int) $coincidencia[1];
 }
 
 $enrolamiento = new ClienteEnrolamiento(['ambiente' => 0]);
@@ -303,18 +315,22 @@ $pedido = [
     'Contrasenna' => (string) getenv('CLAVE_DEL_PFX'),
 ];
 
-$revision = revisionPendiente(); // null, o ['desde' => <time()>, 'ultimoFolio' => <FolioInicial que usted tenía>]
+// null, o ['desde' => <time()>, 'ultimoFolio' => <el FolioInicial (int) de su último CAF; 0 si no tenía ninguno>]
+$revision = revisionPendiente();
 if ($revision !== null) {
     if (time() - $revision['desde'] <= 60) {
         exit; // El pedido en duda puede seguir en curso: revise en una corrida posterior.
     }
     $caf = $enrolamiento->caf->reobtener($pedido); // Sin folioInicial: el último CAF timbrado, sin timbrar otro.
-    $folio = is_string($caf) ? folioInicial($caf) : null;
-    if ($folio === null) {
-        exit; // No se pudo leer: la revisión sigue pendiente. Revísela antes de volver a descargar.
+    $folio = folioInicial($caf);
+    // Vacía (0): el SII no listó ningún CAF timbrado (o es el RUT de prueba 1-9). Volver a descargar es seguro solo si
+    // usted tampoco tenía uno; si tenía, la respuesta no cuadra: la revisión sigue pendiente, igual que si no se pudo
+    // leer. Revísela antes de volver a descargar.
+    if ($folio === null || ($folio === 0 && $revision['ultimoFolio'] > 0)) {
+        exit;
     }
     if ($folio > $revision['ultimoFolio']) {
-        guardarCaf($caf); // Es el CAF del pedido en duda.
+        guardarCaf($caf); // Es el CAF del pedido en duda (en base64, como lo devuelve descargar).
     }
     borrarRevisionPendiente();
     exit; // Si no había uno nuevo, la próxima corrida descarga.
@@ -323,7 +339,7 @@ if ($revision !== null) {
 try {
     guardarCaf($enrolamiento->caf->descargar($pedido + ['cantidad' => 100]));
 } catch (ErrorDeConexion | ErrorDeTiempoAgotado $error) {
-    marcarRevisionPendiente(time(), ultimoFolioInicial()); // No repita descargar.
+    marcarRevisionPendiente(time(), ultimoFolioInicial()); // ultimoFolioInicial(): int, 0 sin CAF. No repita descargar.
 } catch (ErrorDeApi $error) {
     if (get_class($error) !== ErrorDeApi::class || $error->status >= 300) {
         throw $error; // Un rechazo: decida por $error->codigo.
