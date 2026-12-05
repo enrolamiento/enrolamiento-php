@@ -2,7 +2,10 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
+  # A mano desde Actions: corre todo, también el humo contra el sandbox.
+  workflow_dispatch:
   schedule:
     # Solo el humo contra el sandbox, una vez por noche (09:00 UTC).
     - cron: '0 9 * * *'
@@ -48,7 +51,7 @@ jobs:
           ref: catalog-v1
           path: sdk-conformance-catalog
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
       # Sin composer.lock (es una librería): cada versión de PHP resuelve lo más nuevo que admite.
@@ -119,7 +122,7 @@ jobs:
           extensions: curl, json
           coverage: none
           tools: composer:v2
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
       - name: Install dependencies
@@ -143,9 +146,11 @@ jobs:
         if: failure()
         run: cat prism.log
 
-  # El sandbox es compartido (5 llamadas por segundo) y puede estar caído: informa, no frena el merge.
+  # El sandbox es compartido (5 llamadas por segundo) y puede estar caído: corre solo de noche o a mano, nunca en un
+  # push ni en un pull request, e informa sin frenar nada.
   sandbox:
     name: Smoke test against the sandbox
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     continue-on-error: true

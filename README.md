@@ -225,6 +225,9 @@ La decisión es por operación: cada una declara en el contrato si es idempotent
   `X-Codigo-Error`**: se reintenta solo si la operación es idempotente, porque el primer intento pudo ejecutarse.
 - **Un error con código**: se reintenta si la operación lo lista entre los automáticos, respetando `Retry-After`.
   Un código que la operación no lista se reintenta solo si `X-Reintentable` es `si` y la operación es idempotente.
+- **Un status que la operación lista entre los automáticos**, como el 429, se reintenta también, respetando
+  `Retry-After`, aunque la operación no sea idempotente: el 429 de `caf->descargar` (`CAF_REQUEST_IN_PROGRESS`, otra
+  solicitud de folios en curso para el mismo RUT y tipo) dice que ese pedido no se ejecutó.
 - **El límite de pedidos** (HTTP 409 sin código): no se reintenta por omisión. La API pide esperar 60 segundos y
   el SDK le suma hasta 10 al azar; eso supera `esperaMaximaMs`. Con `'esperaMaximaMs' => 70000` sí se reintenta.
 
@@ -261,22 +264,36 @@ puede cortarla antes:
 
 - nginx, con `fastcgi_read_timeout` (60 segundos por omisión): el navegador recibe un 504 aunque PHP siga;
 - PHP-FPM, con `request_terminate_timeout`, que mata el proceso;
+- IIS, con `activityTimeout` y `requestTimeout` de FastCGI;
 - `max_execution_time`: en Windows (IIS) cuenta el tiempo real, también la espera de la red; en Linux, no.
 
 Corra las operaciones de CAF desde una cola (Laravel Queues, Symfony Messenger) o un cron, no dentro del request de
-una página. Y si un `caf->descargar()` se cortó sin respuesta, **no lo repita**: el SII pudo timbrar el CAF. Revise
-primero con `caf->reobtener()` sin `folioInicial`, que devuelve el último CAF timbrado para ese RUT y tipo de
-documento:
+una página. Y si un `caf->descargar()` quedó en duda, **no lo repita**: el SII pudo timbrar el CAF. Queda en duda si
+se cortó sin respuesta (`ErrorDeConexion`), si la capa de entrada respondió 504 sin código (`ErrorDeTiempoAgotado`)
+o si llegó un 2xx que el SDK no puede leer (un `ErrorDeApi` con `status` menor que 300, como una página HTML del
+SII). Ese pedido puede seguir en curso: anote que hay una revisión pendiente y, en una corrida posterior, pasado más
+de un minuto, revise con `caf->reobtener()` sin `folioInicial`, que devuelve el último CAF timbrado para ese RUT y
+tipo de documento. Compare su `FolioInicial` con el último que usted tenía, y vuelva a descargar solo si no hay uno
+nuevo:
 
 ```php
 <?php
 
-// descargar-caf.php: lo corre un cron o un worker de la cola, sin los límites del request web.
+// descargar-caf.php: lo corre un cron o un worker de la cola cada pocos minutos, fuera del request web.
+// revisionPendiente(), marcarRevisionPendiente(), borrarRevisionPendiente(), ultimoFolioInicial() y guardarCaf()
+// son de su aplicación: guardan en su base de datos.
 require __DIR__ . '/vendor/autoload.php';
 
 use Enrolamiento\ClienteEnrolamiento;
+use Enrolamiento\ErrorDeApi;
 use Enrolamiento\ErrorDeConexion;
 use Enrolamiento\ErrorDeTiempoAgotado;
+
+/** El FolioInicial de un CAF: el `<D>` de su rango, `<RNG><D>…</D><H>…</H></RNG>`. */
+function folioInicial(string $caf): ?int
+{
+    return preg_match('#<RNG>\s*<D>(\d+)</D>#', $caf, $coincidencia) === 1 ? (int) $coincidencia[1] : null;
+}
 
 $enrolamiento = new ClienteEnrolamiento(['ambiente' => 0]);
 $pedido = [
@@ -286,17 +303,37 @@ $pedido = [
     'Contrasenna' => (string) getenv('CLAVE_DEL_PFX'),
 ];
 
+$revision = revisionPendiente(); // null, o ['desde' => <time()>, 'ultimoFolio' => <FolioInicial que usted tenía>]
+if ($revision !== null) {
+    if (time() - $revision['desde'] <= 60) {
+        exit; // El pedido en duda puede seguir en curso: revise en una corrida posterior.
+    }
+    $caf = $enrolamiento->caf->reobtener($pedido); // Sin folioInicial: el último CAF timbrado, sin timbrar otro.
+    $folio = is_string($caf) ? folioInicial($caf) : null;
+    if ($folio === null) {
+        exit; // No se pudo leer: la revisión sigue pendiente. Revísela antes de volver a descargar.
+    }
+    if ($folio > $revision['ultimoFolio']) {
+        guardarCaf($caf); // Es el CAF del pedido en duda.
+    }
+    borrarRevisionPendiente();
+    exit; // Si no había uno nuevo, la próxima corrida descarga.
+}
+
 try {
-    $caf = $enrolamiento->caf->descargar($pedido + ['cantidad' => 100]);
+    guardarCaf($enrolamiento->caf->descargar($pedido + ['cantidad' => 100]));
 } catch (ErrorDeConexion | ErrorDeTiempoAgotado $error) {
-    // Sin respuesta: el primer intento pudo timbrar el CAF. Pida el último timbrado, sin pedir folios nuevos.
-    $caf = $enrolamiento->caf->reobtener($pedido);
-    // Si es más nuevo que los que usted tenía, es el del intento cortado: úselo. Si no, repita descargar.
+    marcarRevisionPendiente(time(), ultimoFolioInicial()); // No repita descargar.
+} catch (ErrorDeApi $error) {
+    if (get_class($error) !== ErrorDeApi::class || $error->status >= 300) {
+        throw $error; // Un rechazo: decida por $error->codigo.
+    }
+    marcarRevisionPendiente(time(), ultimoFolioInicial()); // Un 2xx ilegible: también en duda.
 }
 ```
 
-Si `caf->reobtener` falla con otro error (por ejemplo `UNKNOWN_ERROR_CAF`), no repita la descarga: el CAF pudo quedar
-timbrado sin poder bajarse. Reintente `caf->reobtener` más tarde o escriba a soporte.
+Si `caf->reobtener` falla (por ejemplo con `UNKNOWN_ERROR_CAF`), no repita la descarga: el CAF pudo quedar timbrado
+sin poder bajarse. La revisión sigue pendiente: reintente `caf->reobtener` más tarde o escriba a soporte.
 
 ## Webhooks
 
@@ -372,21 +409,12 @@ Route::post('/webhooks/enrolamiento', function (Request $request) {
 
 Una ruta de `routes/web.php` pasa por la protección CSRF: sin excluirla, Laravel responde **419** y el evento nunca
 llega al SDK. Las rutas de `routes/api.php` no la tienen. En Laravel 11 o posterior, exclúyala en
-`bootstrap/app.php`:
+`bootstrap/app.php`, sin tocar el resto del archivo:
 
 ```php
-<?php
-
-// bootstrap/app.php (Laravel 11 o posterior)
-use Illuminate\Foundation\Application;
-use Illuminate\Foundation\Configuration\Middleware;
-
-return Application::configure(basePath: dirname(__DIR__))
-    ->withRouting(web: __DIR__ . '/../routes/web.php')
-    ->withMiddleware(function (Middleware $middleware) {
-        $middleware->validateCsrfTokens(except: ['webhooks/enrolamiento']);
-    })
-    ->create();
+// bootstrap/app.php (Laravel 11 o posterior). Agregue solo esta línea dentro del
+// ->withMiddleware(function (Middleware $middleware) { … }) que ya trae el archivo; deje lo demás como está.
+$middleware->validateCsrfTokens(except: ['webhooks/enrolamiento']);
 ```
 
 En Laravel 10 o anterior, en el middleware `VerifyCsrfToken`:
@@ -550,8 +578,9 @@ use Enrolamiento\ClienteEnrolamiento;
 use Symfony\Component\HttpClient\HttpClient;
 use Symfony\Component\HttpClient\Psr18Client;
 
-// Con PSR-18, el tiempo de espera es el de Symfony, en segundos: timeoutMs no se aplica.
-$http = new Psr18Client(HttpClient::create(['max_duration' => 70]));
+// Con PSR-18, el tiempo de espera es el de Symfony, en segundos: timeoutMs no se aplica. `timeout` es la espera
+// sin datos (por omisión, default_socket_timeout: 60 s en la mayoría de los servidores) y `max_duration`, el total.
+$http = new Psr18Client(HttpClient::create(['timeout' => 70, 'max_duration' => 70]));
 $enrolamiento = new ClienteEnrolamiento([
     'ambiente' => 0,
     'clienteHttp' => $http,
@@ -603,7 +632,9 @@ final class IniciarCertificacionTest extends TestCase
         } catch (ErrorDeNegocio $error) {
             self::assertSame('CERT_EXPIRADO', $error->codigo);
         }
-        self::assertSame('/v1/certificaciones/11111111-1/iniciar', $http->getLastRequest()->getUri()->getPath());
+        $ultimo = $http->getLastRequest(); // RequestInterface, o false si no hubo pedidos.
+        self::assertNotFalse($ultimo);
+        self::assertSame('/v1/certificaciones/11111111-1/iniciar', $ultimo->getUri()->getPath());
     }
 }
 ```

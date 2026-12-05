@@ -34,9 +34,9 @@ ENROLAMIENTO_PRISM_URL=http://127.0.0.1:4010 ENROLAMIENTO_HUMO_SANDBOX=1 vendor/
 Contra Prism (grupo `prism`), una operación por grupo del cliente: Prism sirve los ejemplos del contrato y responde
 un 4xx a un pedido que no lo cumple, así que pasar exige que el SDK arme un pedido válido y lea la respuesta 200.
 Contra el sandbox (grupo `sandbox`, `ENROLAMIENTO_HUMO_SANDBOX=1`), `certificaciones->v1->stats()` con credenciales
-de prueba: es compartido (5 llamadas por segundo), así que en la integración continua corre en un job que no frena el
-merge, y además cada noche. La integración continua corre cada grupo con `--group` y `--fail-on-skipped`: una
-variable que falta es una falla, no un humo verde.
+de prueba: es compartido (5 llamadas por segundo), así que en la integración continua corre en un job aparte, solo
+cada noche y a mano, nunca en un push ni en un pull request, y no frena nada. La integración continua corre cada
+grupo con `--group` y `--fail-on-skipped`: una variable que falta es una falla, no un humo verde.
 
 ## El paquete
 
@@ -68,8 +68,9 @@ un ejemplo nuevo antes de agregarlo.
 
 ## La integración continua
 
-`.github/workflows/ci.yml`, con las acciones fijadas por SHA y un comentario con su etiqueta (Dependabot actualiza
-los dos cada semana, junto con las dependencias de Composer, en `.github/dependabot.yml`):
+`.github/workflows/ci.yml` corre en cada push a `main`, en cada pull request, cada noche y a mano desde Actions.
+Las acciones van fijadas por SHA con un comentario con su versión exacta; Dependabot actualiza los dos cada semana,
+junto con las dependencias de Composer (`.github/dependabot.yml`). Los jobs:
 
 - `test` (Ubuntu, PHP 8.1 a 8.5): `composer update`, `composer validate --strict`, el contrato en formato canónico,
   `composer catalog` con el script de `enrolamiento/sdk-conformance` en la etiqueta `catalog-v1` (Node 22) y
@@ -77,8 +78,8 @@ los dos cada semana, junto con las dependencias de Composer, en `.github/dependa
   etiqueta `vectors-v1`, `composer lint:readme` y, solo en 8.5, `composer stan`.
 - `lowest` (PHP 8.1): `composer update --prefer-lowest` y `composer test`, con los pisos de `composer.json`.
 - `smoke` (Ubuntu): el grupo `prism` del humo contra Prism 5.14.2, con Node 22.
-- `sandbox` (Ubuntu): el grupo `sandbox` del humo; informa y no frena el merge (`continue-on-error`). Es lo único que
-  corre en la ejecución nocturna.
+- `sandbox` (Ubuntu): el grupo `sandbox` del humo; corre solo en la ejecución nocturna y a mano
+  (`workflow_dispatch`), e informa sin frenar nada (`continue-on-error`). En la nocturna es lo único que corre.
 - `package` (PHP 8.1 y 8.5): `tests/package` y el contenido de `composer archive`.
 - `windows` (PHP 8.1 y 8.5): `composer update`, las suites `unit` y `conformance`, y `tests/package`. Sin Prism ni
   Node: usa el `contract/catalog.json` commiteado.
