@@ -6,6 +6,7 @@ namespace Enrolamiento\Tests\Falsos;
 
 use Enrolamiento\ErrorDeConexion;
 use Enrolamiento\Interno\RespuestaCruda;
+use Enrolamiento\Interno\Secreto;
 use Enrolamiento\Interno\Transporte;
 
 /**
@@ -48,7 +49,11 @@ final class TransporteFalso implements Transporte
         $this->pedidos[] = [
             'metodo' => $metodo,
             'url' => $url,
-            'cabeceras' => $cabeceras,
+            // Como un transporte real, revela la Authorization al enviar.
+            'cabeceras' => array_map(
+                static fn (string|Secreto $valor): string => $valor instanceof Secreto ? $valor->revelar() : $valor,
+                $cabeceras,
+            ),
             'cuerpo' => $cuerpo,
             'timeoutMs' => $timeoutMs,
         ];

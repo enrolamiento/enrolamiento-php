@@ -40,11 +40,11 @@ final class ClasificadorDeErrores
 
     /**
      * Marcado HTML o XML: al comienzo, tras blanco opcional (BOM incluido), `<!doctype`, `<?xml` o la etiqueta
-     * `html`, `head` o `body`; o la etiqueta `html` o `body` en cualquier parte. La etiqueta tiene que terminar ahí
-     * (`<header>` y `<bodyguard>` no cuentan).
+     * `html`, `head` o `body`; o la etiqueta `html` o `body` en cualquier parte. La etiqueta tiene que terminar ahí,
+     * o el texto con ella (`<header>` y `<bodyguard>` no cuentan; un `<html` cortado al final, sí).
      */
-    private const MARCADO = '/^' . self::BLANCO . '*+<(?:!doctype|\?xml|(?:html|head|body)(?=[\s>\/]))'
-        . '|<(?:html|body)(?=[\s>\/])/i';
+    private const MARCADO = '/^' . self::BLANCO . '*+<(?:!doctype|\?xml|(?:html|head|body)(?=[\s>\/]|\z))'
+        . '|<(?:html|body)(?=[\s>\/]|\z)/i';
 
     private const MENSAJE_SIN_TEXTO = 'La API respondió con un error sin mensaje.';
 

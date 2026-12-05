@@ -6,11 +6,19 @@ namespace Enrolamiento;
 
 use Enrolamiento\Generated\Contrato;
 use Enrolamiento\Generated\Operaciones;
+use Enrolamiento\Interno\ClasificadorDeErrores;
 use Enrolamiento\Interno\Entorno;
 use Enrolamiento\Interno\Pedido;
+use Enrolamiento\Interno\Reintentos;
 use Enrolamiento\Interno\RespuestaCruda;
+use Enrolamiento\Interno\Secreto;
 use Enrolamiento\Interno\Transporte;
+use Enrolamiento\Interno\TransporteCurl;
+use Enrolamiento\Interno\TransportePsr18;
 use Enrolamiento\Interno\Validacion;
+use Psr\Http\Client\ClientInterface;
+use Psr\Http\Message\RequestFactoryInterface;
+use Psr\Http\Message\StreamFactoryInterface;
 
 /**
  * Cliente de la API de Enrolamiento.
@@ -50,8 +58,26 @@ final class ClienteEnrolamiento
         'fabricaDeFlujos',
     ];
 
-    private ?string $usuario;
-    private ?string $apikey;
+    /**
+     * Las opciones del cliente PSR-18: van las tres o ninguna.
+     */
+    private const OPCIONES_PSR18 = [
+        'clienteHttp' => ClientInterface::class,
+        'fabricaDePedidos' => RequestFactoryInterface::class,
+        'fabricaDeFlujos' => StreamFactoryInterface::class,
+    ];
+
+    /** Lo que lanzó el transporte sin ser un `ErrorDeConexion` del SDK: no se copia (Review Focus 4). */
+    private const FALLA_DEL_TRANSPORTE = 'el envío del pedido falló sin una respuesta de la API; el detalle no se '
+        . 'muestra porque puede traer la URL o las credenciales. La API pudo recibir el pedido: consulte su estado '
+        . 'antes de repetirlo.';
+
+    /**
+     * Las credenciales de las opciones, dentro de un `Closure`: `var_export`, `print_r` y `var_dump` no las muestran
+     * (decisión 5 del spec).
+     */
+    private ?Secreto $usuario;
+    private ?Secreto $apikey;
     /** @var 0|1|null */
     private ?int $ambiente;
     private string $urlBase;
@@ -61,21 +87,17 @@ final class ClienteEnrolamiento
     /** @var array<string,string> */
     private array $cabeceras;
 
+    private ?ClientInterface $clienteHttp = null;
+    private ?RequestFactoryInterface $fabricaDePedidos = null;
+    private ?StreamFactoryInterface $fabricaDeFlujos = null;
+
     /** Se crea en el primer pedido, no en el constructor. */
     private ?Transporte $transporte = null;
 
-    /**
-     * @var (\Closure(int): void)|null La espera entre reintentos, sustituida en las pruebas.
-     *
-     * @phpstan-ignore property.onlyWritten (la leen los reintentos, que llegan con la Task 6)
-     */
+    /** @var (\Closure(int): void)|null La espera entre reintentos, sustituida en las pruebas; si no, `usleep`. */
     private ?\Closure $dormir = null;
 
-    /**
-     * @var (\Closure(): float)|null El azar de la espera entre reintentos, sustituido en las pruebas.
-     *
-     * @phpstan-ignore property.onlyWritten (la leen los reintentos, que llegan con la Task 6)
-     */
+    /** @var (\Closure(): float)|null El azar de la espera entre reintentos, sustituido en las pruebas. */
     private ?\Closure $azar = null;
 
     /**
@@ -95,12 +117,8 @@ final class ClienteEnrolamiento
                 throw new ErrorDeConfiguracion(sprintf('%s: `%s` debe ser un texto.', self::PREFIJO, $credencial));
             }
         }
-        /** @var string|null $usuario */
-        $usuario = $opciones['usuario'] ?? null;
-        /** @var string|null $apikey */
-        $apikey = $opciones['apikey'] ?? null;
-        $this->usuario = $usuario;
-        $this->apikey = $apikey;
+        $this->usuario = is_string($opciones['usuario'] ?? null) ? Secreto::de($opciones['usuario']) : null;
+        $this->apikey = is_string($opciones['apikey'] ?? null) ? Secreto::de($opciones['apikey']) : null;
         $this->ambiente = isset($opciones['ambiente'])
             ? Validacion::ambiente(self::PREFIJO, $opciones['ambiente'])
             : null;
@@ -127,8 +145,7 @@ final class ClienteEnrolamiento
             Validacion::MILISEGUNDOS_MAXIMOS,
         );
         $this->cabeceras = Validacion::cabeceras(self::PREFIJO, $opciones['cabeceras'] ?? []);
-        // clienteHttp, fabricaDePedidos y fabricaDeFlujos son claves válidas; el transporte PSR-18 que las valida y
-        // las usa llega con la Task 6.
+        $this->guardarPsr18($opciones);
     }
 
     /**
@@ -156,7 +173,8 @@ final class ClienteEnrolamiento
     }
 
     /**
-     * Valida, arma y envía la operación `$operacionId`. La entrada única de los métodos generados.
+     * Valida, arma y envía la operación `$operacionId`, con los reintentos de la guía 4, y devuelve la respuesta 2xx
+     * sin decodificar.
      *
      * @internal No es parte de la API pública del SDK: use los métodos de cada grupo.
      *
@@ -165,7 +183,8 @@ final class ClienteEnrolamiento
      * @param array<array-key,mixed> $opciones `timeoutMs`, `maxReintentos` y `cabeceras` de esta llamada.
      *
      * @throws ErrorDeConfiguracion Sin enviar nada, si los parámetros, las opciones o las credenciales no sirven.
-     * @throws ErrorDeConexion Si no llegó respuesta.
+     * @throws ErrorDeConexion Si no llegó respuesta, tras los reintentos que permita la guía 4.
+     * @throws ErrorDeApi Si la respuesta no es 2xx, clasificada (guía 5), tras los reintentos que permita la guía 4.
      */
     public function llamar(
         string $operacionId,
@@ -201,19 +220,120 @@ final class ClienteEnrolamiento
         }
         $cabeceras = $pedido->cabeceras;
         $cabeceras['Authorization'] = $this->autorizacion();
+        $transporte = $this->transporte();
+        $dormir = $this->dormir ?? self::dormir(...);
+        $azar = $this->azar ?? self::azar(...);
 
-        // Un intento, sin clasificar la respuesta: los reintentos y los errores de la API llegan con la Task 6.
-        return $this->transporte()->enviar($pedido->metodo, $pedido->url, $cabeceras, $pedido->cuerpo, $pedido->timeoutMs);
+        for ($intento = 1; ; $intento++) {
+            $respuesta = null;
+            $tiempoAgotado = false;
+            $detalle = null;
+            try {
+                $respuesta = $transporte->enviar(
+                    $pedido->metodo,
+                    $pedido->url,
+                    $cabeceras,
+                    $pedido->cuerpo,
+                    $pedido->timeoutMs,
+                );
+            } catch (ErrorDeConexion $e) {
+                // De un transporte del SDK: su mensaje es un texto fijo, sin la URL.
+                $tiempoAgotado = $e->tiempoAgotado;
+                $detalle = $e->operacion === null ? lcfirst($e->getMessage()) : null;
+            } catch (\Throwable) {
+                $detalle = self::FALLA_DEL_TRANSPORTE;
+            }
+
+            if ($respuesta !== null) {
+                if ($respuesta->status >= 200 && $respuesta->status <= 299) {
+                    return $respuesta;
+                }
+                $error = ClasificadorDeErrores::clasificar(
+                    $op->id,
+                    $respuesta->status,
+                    $respuesta->cabeceras,
+                    $respuesta->cuerpo,
+                );
+            } else {
+                // Un error nuevo, lanzado desde aquí y sin el anterior: la traza del transporte lleva sus argumentos
+                // (en PHP 8.1, #[\SensitiveParameter] no los oculta) y una excepción de terceros puede traer la URL o
+                // las cabeceras.
+                $error = new ErrorDeConexion($op->id, $tiempoAgotado, $detalle);
+            }
+
+            $espera = Reintentos::espera(
+                $op,
+                $error,
+                $intento,
+                $pedido->maxReintentos,
+                $pedido->esperaMaximaMs,
+                $azar,
+            );
+            if ($espera === null) {
+                throw $error;
+            }
+            $dormir($espera);
+        }
     }
 
     /**
-     * La cabecera `Authorization` (guía 8). Las credenciales que no vienen en las opciones se leen del entorno en
-     * cada pedido y no se guardan. La `apikey` se lee de la propiedad: no viaja como argumento.
+     * Como {@see llamar()}, pero devuelve el cuerpo de la respuesta 2xx decodificado: `null` si viene vacío; si no,
+     * el JSON como arreglo asociativo (un objeto o una lista) o como valor simple (texto, número o booleano). La
+     * entrada de los métodos generados.
+     *
+     * @internal No es parte de la API pública del SDK: use los métodos de cada grupo.
+     *
+     * @param array<array-key,mixed> $params Como en {@see llamar()}.
+     * @param array<array-key,mixed> $opciones Como en {@see llamar()}.
+     *
+     * @return array<array-key,mixed>|string|int|float|bool|null
+     *
+     * @throws ErrorDeConfiguracion Sin enviar nada, si los parámetros, las opciones o las credenciales no sirven.
+     * @throws ErrorDeConexion Si no llegó respuesta.
+     * @throws ErrorDeApi Si la respuesta no es 2xx, o si es 2xx y su cuerpo no es JSON (una página HTML, por
+     *     ejemplo): entonces con el `status` de la respuesta y el cuerpo en `cuerpo` (Review Focus 3).
      */
-    private function autorizacion(): string
+    public function llamarJson(
+        string $operacionId,
+        #[\SensitiveParameter] array $params = [],
+        #[\SensitiveParameter] array $opciones = [],
+    ): array|string|int|float|bool|null {
+        $respuesta = $this->llamar($operacionId, $params, $opciones);
+        if ($respuesta->cuerpo === '') {
+            return null;
+        }
+        try {
+            /** @var array<array-key,mixed>|string|int|float|bool|null */
+            return json_decode($respuesta->cuerpo, true, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            // Lo lanza el ErrorDeApi de abajo, sin encadenar.
+        }
+
+        // La API misma respondió 2xx (no un intermediario): un texto fijo, sin nada del cuerpo.
+        throw new ErrorDeApi(
+            $operacionId,
+            $respuesta->status,
+            null,
+            null,
+            sprintf(
+                'La API respondió %d con un contenido que no es JSON; revise el campo `cuerpo` del error.',
+                $respuesta->status,
+            ),
+            null,
+            $respuesta->cabeceras,
+            $respuesta->cuerpo,
+        );
+    }
+
+    /**
+     * La cabecera `Authorization` (guía 8), como un {@see Secreto} que el transporte revela en el último momento.
+     * Las credenciales que no vienen en las opciones se leen del entorno en cada pedido y no se guardan en el
+     * cliente.
+     */
+    private function autorizacion(): Secreto
     {
-        $usuario = $this->usuario ?? Entorno::leer('ENROLAMIENTO_USUARIO');
-        $apikey = $this->apikey ?? Entorno::leer('ENROLAMIENTO_APIKEY');
+        $usuario = $this->usuario?->revelar() ?? Entorno::leer('ENROLAMIENTO_USUARIO');
+        $apikey = $this->apikey?->revelar() ?? Entorno::leer('ENROLAMIENTO_APIKEY');
         if ($usuario === null || $usuario === '' || $apikey === null || $apikey === '') {
             throw new ErrorDeConfiguracion(
                 'Faltan las credenciales de la API: páselas como `usuario` y `apikey` al crear el cliente, o defina '
@@ -221,7 +341,7 @@ final class ClienteEnrolamiento
             );
         }
 
-        return 'Basic ' . base64_encode($usuario . ':' . $apikey);
+        return Secreto::calculado(static fn (): string => 'Basic ' . base64_encode($usuario . ':' . $apikey));
     }
 
     /** El transporte, que se crea en el primer pedido. */
@@ -236,8 +356,74 @@ final class ClienteEnrolamiento
 
     private function crearTransporte(): Transporte
     {
-        // Provisorio hasta la Task 6, que trae los transportes curl y PSR-18 (con clienteHttp, fabricaDePedidos y
-        // fabricaDeFlujos) y usa dormir y azar en los reintentos.
-        throw new \LogicException(self::PREFIJO . ': esta versión del SDK todavía no trae un transporte HTTP.');
+        if ($this->clienteHttp !== null && $this->fabricaDePedidos !== null && $this->fabricaDeFlujos !== null) {
+            return new TransportePsr18($this->clienteHttp, $this->fabricaDePedidos, $this->fabricaDeFlujos);
+        }
+
+        return new TransporteCurl();
+    }
+
+    /**
+     * Valida y guarda `clienteHttp`, `fabricaDePedidos` y `fabricaDeFlujos`: las tres o ninguna, cada una con su
+     * interfaz. Un `null` vale como no darla.
+     *
+     * @param array<array-key,mixed> $opciones
+     */
+    private function guardarPsr18(#[\SensitiveParameter] array $opciones): void
+    {
+        $dadas = [];
+        foreach (self::OPCIONES_PSR18 as $nombre => $interfaz) {
+            if (!isset($opciones[$nombre])) {
+                continue;
+            }
+            if (!$opciones[$nombre] instanceof $interfaz) {
+                throw new ErrorDeConfiguracion(sprintf(
+                    '%s: `%s` debe implementar %s; se recibió %s.',
+                    self::PREFIJO,
+                    $nombre,
+                    $interfaz,
+                    Validacion::describir($opciones[$nombre]),
+                ));
+            }
+            $dadas[] = $nombre;
+        }
+        if ($dadas === []) {
+            return;
+        }
+        $faltan = array_values(array_diff(array_keys(self::OPCIONES_PSR18), $dadas));
+        if ($faltan !== []) {
+            throw new ErrorDeConfiguracion(sprintf(
+                '%s: `clienteHttp` (un cliente PSR-18), `fabricaDePedidos` y `fabricaDeFlujos` (sus fábricas PSR-17) '
+                . 'van las tres juntas, o ninguna para usar curl. Falta %s.',
+                self::PREFIJO,
+                implode(' y ', array_map(static fn (string $nombre): string => '`' . $nombre . '`', $faltan)),
+            ));
+        }
+        /** @var ClientInterface $clienteHttp */
+        $clienteHttp = $opciones['clienteHttp'];
+        /** @var RequestFactoryInterface $fabricaDePedidos */
+        $fabricaDePedidos = $opciones['fabricaDePedidos'];
+        /** @var StreamFactoryInterface $fabricaDeFlujos */
+        $fabricaDeFlujos = $opciones['fabricaDeFlujos'];
+        $this->clienteHttp = $clienteHttp;
+        $this->fabricaDePedidos = $fabricaDePedidos;
+        $this->fabricaDeFlujos = $fabricaDeFlujos;
+    }
+
+    /** La espera de verdad entre reintentos. */
+    private static function dormir(int $ms): void
+    {
+        if ($ms <= 0) {
+            return;
+        }
+        // En dos partes: usleep() no acepta un millón de microsegundos o más en todos los sistemas.
+        sleep(intdiv($ms, 1000));
+        usleep(($ms % 1000) * 1000);
+    }
+
+    /** Un número al azar en [0, 1). */
+    private static function azar(): float
+    {
+        return mt_rand() / (mt_getrandmax() + 1);
     }
 }

@@ -361,8 +361,20 @@ final class ErroresTest extends TestCase
         self::assertSame('Respuesta del <bodyguard>', $bodyguard->mensaje);
     }
 
+    public function testUnaEtiquetaHtmlAlFinalDelCuerpoTambienEsHtml(): void
+    {
+        $alFinal = self::clasificar(500, [], 'Respuesta cortada <html');
+        $sola = self::clasificar(500, [], '<body');
+
+        self::assertStringNotContainsString('<html', $alFinal->mensaje);
+        self::assertStringNotContainsString('<body', $sola->mensaje);
+    }
+
     public function testRachasLargasDeBlancoSinJitNoDejanPasarTextoCrudo(): void
     {
+        // ini_set('pcre.jit', '0') puede no afectar a los patrones que PCRE ya compiló y guardó en su caché (por
+        // ejemplo, si otra prueba ya clasificó una respuesta en este proceso): la prueba es fiel sin JIT solo en un
+        // proceso nuevo o con pcre.jit=0 desde el arranque.
         $jitAntes = ini_get('pcre.jit');
         ini_set('pcre.jit', '0');
         try {

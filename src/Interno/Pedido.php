@@ -134,7 +134,9 @@ final class Pedido
         if ($delCliente !== null) {
             return Validacion::ambiente($op->id, $delCliente);
         }
-        if ($op->ambienteObligatorio || $op->ambiente === 'ruta') {
+        // Toda operación que recibe `ambiente` lo exige, la marque el contrato o no (guía 2): sin él la API opera en
+        // producción.
+        if ($op->ambiente !== 'no') {
             throw new ErrorDeConfiguracion(sprintf(
                 '%s: falta `ambiente`. Sin él la API opera en producción. Defínalo al crear el cliente '
                 . "(`new ClienteEnrolamiento(['ambiente' => 0])`; 0 = homologación, 1 = producción) o páselo en la "

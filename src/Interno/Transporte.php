@@ -17,11 +17,13 @@ interface Transporte
     /**
      * @param string $metodo `GET`, `POST`, `PUT` o `DELETE`.
      * @param string $url La URL completa, ya codificada.
-     * @param array<string,string> $cabeceras Nombre → valor; incluye `Authorization`.
+     * @param array<string,string|Secreto> $cabeceras Nombre → valor; incluye `Authorization` como {@see Secreto}, que
+     *     el transporte revela en el último momento, sin pasarlo como argumento.
      * @param string|null $cuerpo El cuerpo JSON, o `null` si el pedido no lleva cuerpo.
      * @param int $timeoutMs El tiempo de espera de este intento, en milisegundos.
      *
-     * @throws ErrorDeConexion Si no llegó respuesta (falla de red o tiempo agotado). Su mensaje no lleva la URL.
+     * @throws ErrorDeConexion Si no llegó respuesta (falla de red o tiempo agotado). Su mensaje es un texto fijo, sin
+     *     la URL, y no encadena otra excepción.
      */
     public function enviar(
         string $metodo,

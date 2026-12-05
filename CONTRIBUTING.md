@@ -2,10 +2,10 @@
 
 > **En construcción.** Este archivo describe el repositorio como quedará en la 0.1.0. Hoy existen el contrato, el
 > catálogo, `tools/pull-contract.php`, el generador de las operaciones (`tools/generate.php`, `composer generate`,
-> `composer generate:check` y `src/Generated/`, todavía sin grupos ni enums), las pruebas de conformidad de
-> `webhooks.json`, `ambiente.json` y `parametros.json`, y la configuración de PHPUnit y PHPStan. Todavía no
-> existen: la integración continua (`.github/workflows/`), el transporte HTTP, los reintentos ni la etiqueta
-> `catalog-v1` de `sdk-conformance`. Lo mismo vale para varios archivos de la tabla de «Las doce decisiones». Este
+> `composer generate:check` y `src/Generated/`, todavía sin grupos ni enums), los transportes curl y PSR-18, los
+> reintentos, las pruebas de conformidad de `webhooks.json`, `ambiente.json`, `parametros.json`, `errores.json` y
+> `reintentos.json`, y la configuración de PHPUnit y PHPStan. Todavía no existen: la integración continua
+> (`.github/workflows/`) ni la etiqueta `catalog-v1` de `sdk-conformance`. Lo mismo vale para varios archivos de la tabla de «Las doce decisiones». Este
 > archivo se reescribe antes de publicar.
 
 Cómo trabajar en este repositorio. Requiere PHP 8.1 o posterior con `ext-curl` y `ext-json`, y Composer 2. Node 22

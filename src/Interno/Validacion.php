@@ -50,7 +50,8 @@ final class Validacion
             is_float($valor) => 'float ' . var_export($valor, true),
             is_string($valor) => self::largo($valor),
             is_array($valor) => 'un arreglo',
-            is_object($valor) => 'un objeto ' . get_class($valor),
+            // get_debug_type: de una clase anónima, get_class() da la ruta del archivo y un NUL.
+            is_object($valor) => 'un objeto ' . get_debug_type($valor),
             default => get_debug_type($valor),
         };
     }
@@ -268,6 +269,10 @@ final class Validacion
         }
         $cabeceras = [];
         foreach ($valor as $nombre => $texto) {
+            if ($texto === null) {
+                // Como una opción `null`: vale como no darla.
+                continue;
+            }
             if (!is_string($nombre) || preg_match(self::NOMBRE_DE_CABECERA, $nombre) !== 1) {
                 throw new ErrorDeConfiguracion(sprintf(
                     '%s: `cabeceras` va en un arreglo de nombre => valor, con nombres válidos en HTTP; una de las '

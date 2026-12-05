@@ -7,14 +7,18 @@ namespace Enrolamiento\Tests;
 use Enrolamiento\ClienteEnrolamiento;
 use Enrolamiento\ErrorDeConexion;
 use Enrolamiento\ErrorDeConfiguracion;
+use Enrolamiento\ErrorDeFramework;
+use Enrolamiento\Interno\Operacion;
+use Enrolamiento\Interno\Pedido;
 use Enrolamiento\Interno\RespuestaCruda;
+use Enrolamiento\Interno\Validacion;
 use Enrolamiento\Tests\Falsos\TransporteFalso;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
  * El núcleo del pedido: credenciales (guía 8), opciones del cliente y de la llamada (guías 3 y 9), `ambiente`
- * (guía 2) y mensajes sin valores (guía 6). Un solo intento: los reintentos son de la Task 6.
+ * (guía 2) y mensajes sin valores (guía 6). Los reintentos se prueban en ReintentosTest.
  */
 final class PedidoTest extends TestCase
 {
@@ -593,23 +597,79 @@ final class PedidoTest extends TestCase
 
     // Un intento
 
-    public function testUnaRespuestaQueNoEs2xxSeDevuelveSinClasificar(): void
+    public function testUnaRespuestaQueNoEs2xxLanzaElErrorClasificadoSinOtroIntento(): void
     {
         $transporte = new TransporteFalso(new RespuestaCruda(503, ['Retry-After' => '1'], '{"Message":"x"}'));
 
-        $respuesta = ClienteEnrolamiento::paraPruebas(self::CREDENCIALES, $transporte)->llamar('certificaciones_v1_stats');
-
-        self::assertSame(503, $respuesta->status);
-        self::assertSame(['retry-after' => '1'], $respuesta->cabeceras);
+        try {
+            ClienteEnrolamiento::paraPruebas(self::CREDENCIALES, $transporte)->llamar('certificaciones_v1_stats');
+            self::fail('No lanzó ErrorDeFramework.');
+        } catch (ErrorDeFramework $e) {
+            self::assertSame(503, $e->status);
+            self::assertSame(['retry-after' => '1'], $e->cabeceras);
+        }
         self::assertCount(1, $transporte->pedidos);
     }
 
-    public function testUnaFallaDeRedSeLanzaSinOtroIntento(): void
+    public function testUnaOperacionQueRecibeAmbienteLoExigeAunqueElCatalogoNoLoMarqueObligatorio(): void
+    {
+        $op = new Operacion(
+            id: 'sintetica_v1_query',
+            grupo: ['sintetica'],
+            nombre: 'query',
+            metodo: 'GET',
+            ruta: '/v1/sintetica',
+            enRuta: [],
+            enQuery: ['ambiente'],
+            enCabecera: [],
+            enCuerpo: [],
+            cuerpo: 'ninguno',
+            idempotente: true,
+            irreversible: false,
+            ambiente: 'query',
+            ambienteObligatorio: false,
+            queryFija: [],
+            reintentable: ['automatico' => [], 'manual' => [], 'nunca' => []],
+        );
+
+        $error = $this->capturar(
+            fn () => Pedido::armar($op, [], [], null, 'https://api.enrolamiento.cl', [], 65000, 2, 30000),
+        );
+        $conAmbiente = Pedido::armar($op, ['ambiente' => 0], [], null, 'https://api.enrolamiento.cl', [], 65000, 2, 30000);
+
+        self::assertStringContainsString('falta `ambiente`', $error->getMessage());
+        self::assertSame('https://api.enrolamiento.cl/v1/sintetica?ambiente=0', $conAmbiente->url);
+    }
+
+    public function testUnObjetoAnonimoSeDescribeSinRutaDeArchivoNiNul(): void
+    {
+        $descripcion = Validacion::describir(new class () {
+        });
+
+        self::assertSame('un objeto class@anonymous', $descripcion);
+    }
+
+    public function testUnaCabeceraNullSeOmiteComoUnaOpcionNull(): void
+    {
+        $transporte = TransporteFalso::ok();
+        ClienteEnrolamiento::paraPruebas(
+            self::CREDENCIALES + ['cabeceras' => ['X-Nula' => null, 'X-Cliente' => 'a']],
+            $transporte,
+        )->llamar('certificaciones_v1_stats', [], ['cabeceras' => ['X-Otra-Nula' => null]]);
+
+        $cabeceras = $transporte->cabecerasDe(0);
+        self::assertSame('a', $cabeceras['x-cliente']);
+        self::assertArrayNotHasKey('x-nula', $cabeceras);
+        self::assertArrayNotHasKey('x-otra-nula', $cabeceras);
+    }
+
+    public function testUnaFallaDeRedEnUnaOperacionNoIdempotenteSeLanzaSinOtroIntento(): void
     {
         $transporte = new TransporteFalso(TransporteFalso::RED, self::respuestaOk());
 
         try {
-            ClienteEnrolamiento::paraPruebas(self::CREDENCIALES, $transporte)->llamar('certificaciones_v1_stats');
+            ClienteEnrolamiento::paraPruebas(self::CREDENCIALES, $transporte)
+                ->llamar('caf_v1_descargar', self::LISTAR + ['cantidad' => 1, 'ambiente' => 0]);
             self::fail('No lanzó ErrorDeConexion.');
         } catch (ErrorDeConexion) {
         }
