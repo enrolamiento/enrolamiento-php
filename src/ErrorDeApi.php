@@ -67,7 +67,7 @@ class ErrorDeApi extends EnrolamientoError
         array $cabeceras,
         string $cuerpo,
     ) {
-        $mensaje = trim($mensaje) === '' ? self::MENSAJE_POR_OMISION : $mensaje;
+        $mensaje = Interno\ClasificadorDeErrores::recortar($mensaje) === '' ? self::MENSAJE_POR_OMISION : $mensaje;
         $conCodigo = $codigo === null ? '' : ' ' . $codigo . ($subcodigo === null ? '' : ':' . $subcodigo);
         parent::__construct($operacion . ' (HTTP ' . $status . ')' . $conCodigo . ': ' . $mensaje);
 

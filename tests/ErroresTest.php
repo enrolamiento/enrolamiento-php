@@ -242,8 +242,103 @@ final class ErroresTest extends TestCase
     {
         $error = self::clasificar(500, [], "{\"Message\":\"Pe\xF1alol\xE9n\"}");
 
-        self::assertInstanceOf(ErrorDeApi::class, $error);
+        self::assertInstanceOf(ErrorDeFramework::class, $error);
+        self::assertSame("Pe\u{FFFD}alol\u{FFFD}n", $error->mensaje);
+    }
+
+    public function testHtmlEnEl401DaElMensajeDeCredenciales(): void
+    {
+        $error = self::clasificar(401, [], '<html><body>401 Unauthorized</body></html>');
+
+        self::assertInstanceOf(ErrorDeAutenticacion::class, $error);
+        self::assertSame('La API rechazó las credenciales.', $error->mensaje);
+    }
+
+    public function testHtmlEnElMessageDelFrameworkNoQuedaEnElMensajeNiCulpaAUnIntermediario(): void
+    {
+        $error = self::clasificar(500, [], '{"Message":"<html><body>Server Error</body></html>"}');
+
+        self::assertInstanceOf(ErrorDeFramework::class, $error);
+        self::assertStringNotContainsStringIgnoringCase('<html', $error->mensaje);
+        self::assertStringNotContainsString('intermediario', $error->mensaje);
         self::assertNotSame('', trim($error->mensaje));
+    }
+
+    public function testUnSignoMenorEnUnMensajeConCodigoNoEsHtml(): void
+    {
+        $error = self::clasificar(400, [], 'CAMPO_INVALIDO:<rut> es obligatorio');
+
+        self::assertSame('CAMPO_INVALIDO', $error->codigo);
+        self::assertSame('<rut> es obligatorio', $error->mensaje);
+    }
+
+    public function testHtmlConCodigoUsaUnTextoNeutro(): void
+    {
+        $enCabecera = self::clasificar(500, ['X-Codigo-Error' => 'UKN'], 'UKN:<html><body>x</body></html>');
+        $enCuerpo = self::clasificar(500, [], 'UKN:<!DOCTYPE html><p>x</p>');
+
+        foreach ([$enCabecera, $enCuerpo] as $error) {
+            self::assertSame('UKN', $error->codigo);
+            self::assertStringNotContainsStringIgnoringCase('<html', $error->mensaje);
+            self::assertStringNotContainsStringIgnoringCase('<!doctype', $error->mensaje);
+            self::assertStringNotContainsString('intermediario', $error->mensaje);
+        }
+    }
+
+    public function testBomYBodyOTextoAntesDelMarcadoSonHtml(): void
+    {
+        $conBom = self::clasificar(403, [], "\xEF\xBB\xBF<body>Request blocked.</body>");
+        $conTextoAntes = self::clasificar(403, [], "Error 403\n<body>Request blocked.</body>");
+
+        foreach ([$conBom, $conTextoAntes] as $error) {
+            self::assertSame(ErrorDeNegocio::class, $error::class);
+            self::assertNull($error->codigo);
+            self::assertStringNotContainsStringIgnoringCase('<body', $error->mensaje);
+            self::assertStringContainsString('intermediario', $error->mensaje);
+        }
+    }
+
+    public function testCabecerasRepetidasConOtrasMayusculasNoDivergen(): void
+    {
+        $cabeceras = [
+            'X-Codigo-Error' => 'PRIMERO',
+            'x-codigo-error' => 'ULTIMO',
+            'X-Reintentable' => 'no',
+            'x-reintentable' => 'si',
+        ];
+        $error = self::clasificar(500, $cabeceras, 'ULTIMO:x');
+
+        self::assertSame('ULTIMO', $error->codigo);
+        self::assertSame('si', $error->reintentable);
+        self::assertSame(['x-codigo-error' => 'ULTIMO', 'x-reintentable' => 'si'], $error->cabeceras);
+        self::assertSame('x', $error->mensaje);
+    }
+
+    public function testUnaClaveConNulNoImpideLeerElMessage(): void
+    {
+        $error = self::clasificar(400, [], '{"\u0000a":1,"Message":"x"}');
+
+        self::assertInstanceOf(ErrorDeFramework::class, $error);
+        self::assertSame('x', $error->mensaje);
+    }
+
+    public function testElRecorteIncluyeElEspacioDuroYElSaltoDePagina(): void
+    {
+        $vacio = self::clasificar(500, [], "\u{00A0}\f\x0B ");
+        $codigo = self::clasificar(
+            500,
+            ['X-Codigo-Error' => "\u{00A0}UKN\f", 'X-Reintentable' => "\u{00A0}No\f"],
+            'UKN:x',
+        );
+        $limite = self::clasificar(409, [], "\u{00A0}Demasiados pedidos.\f");
+        $conA = self::clasificar(500, [], 'Está mal à');
+
+        self::assertSame('La API respondió con un error sin mensaje.', $vacio->mensaje);
+        self::assertSame('UKN', $codigo->codigo);
+        self::assertSame('no', $codigo->reintentable);
+        self::assertSame('x', $codigo->mensaje);
+        self::assertSame('Demasiados pedidos.', $limite->mensaje);
+        self::assertSame('Está mal à', $conA->mensaje);
     }
 
     public function testErrorDeConexionTraeOperacionYTiempoAgotado(): void
