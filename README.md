@@ -1,5 +1,9 @@
 # Enrolamiento
 
+> **Todavía no está en Packagist.** La primera versión, 0.1.0, viene pronto: hasta entonces,
+> `composer require enrolamiento/enrolamiento` no la encuentra. Siga su publicación en las
+> [Releases](https://github.com/enrolamiento/enrolamiento-php/releases) de este repositorio.
+
 SDK oficial de la [API de Enrolamiento](https://developers.enrolamiento.cl) para PHP: certificación de emisores de
 documentos tributarios electrónicos ante el SII, folios (CAF), certificados digitales, datos de empresas,
 portabilidad y respaldos MiPyme. Arma la autenticación, clasifica los errores, reintenta lo que el contrato de la API
