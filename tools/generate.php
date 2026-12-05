@@ -40,7 +40,34 @@ const RESERVADAS = [
     'namespace', 'never', 'new', 'null', 'numeric', 'object', 'or', 'parent', 'print', 'private', 'protected',
     'public', 'readonly', 'require', 'require_once', 'resource', 'return', 'self', 'static', 'string', 'switch',
     'throw', 'trait', 'true', 'try', 'unset', 'use', 'var', 'void', 'while', 'xor', 'yield',
+    '__class__', '__dir__', '__file__', '__function__', '__line__', '__method__', '__namespace__', '__property__',
+    '__trait__',
 ];
+
+/**
+ * Los miembros de ClienteEnrolamiento que no son grupos (métodos y propiedades, de cualquier visibilidad, más el
+ * método del rasgo GruposDelCliente). Un grupo del primer nivel que se llame así sale con 2: chocaría con ellos.
+ * GeneradorTest comprueba por reflexión que la lista está al día.
+ */
+const MIEMBROS_DEL_CLIENTE = [
+    '__construct', '__debugInfo', '__serialize', '__unserialize', 'paraPruebas', 'llamar', 'llamarJson',
+    'autorizacion', 'transporte', 'crearTransporte', 'guardarPsr18', 'dormir', 'azar', 'iniciarGrupos',
+    'usuario', 'apikey', 'ambiente', 'urlBase', 'timeoutMs', 'maxReintentos', 'esperaMaximaMs', 'cabeceras',
+    'clienteHttp', 'fabricaDePedidos', 'fabricaDeFlujos',
+];
+
+/** Los miembros que el generador pone en cada clase de grupo, además de sus métodos y subgrupos. */
+const MIEMBROS_DEL_GRUPO = ['__construct', '__debugInfo', 'llamar'];
+
+/**
+ * Un `$params` que trae un campo con alguno de estos nombres (en cualquier nivel) lleva `#[\SensitiveParameter]`
+ * (decisión 5 del spec): `Contrasenna` o `Data` exactos, o un nombre que contiene alguno de los otros.
+ */
+const SENSIBLES_EXACTOS = ['Contrasenna', 'Data'];
+const SENSIBLES_CONTENIDOS = ['apikey', 'contrasen', 'secreto', 'token'];
+
+/** La forma de las opciones de cada llamada (`Pedido::OPCIONES_DE_LLAMADA`). */
+const FORMA_DE_OPCIONES = 'array{timeoutMs?: int, maxReintentos?: int, cabeceras?: array<string, string>}';
 
 exit(principal(array_slice($argv, 1)));
 
@@ -338,6 +365,15 @@ function problemasDeOperacion(mixed $op): array
             $problemas[] = "«{$campo}» no es uno de " . implode(', ', $permitidos) . '.';
         }
     }
+    if (!is_string($op['resumen'] ?? null)) {
+        $problemas[] = '«resumen» no es un texto.';
+    }
+    if (!is_array($op['parametros'] ?? null) || ($op['parametros'] !== [] && array_is_list($op['parametros']))) {
+        $problemas[] = '«parametros» no es un mapa.';
+    }
+    if (!array_key_exists('respuesta', $op) || ($op['respuesta'] !== null && !is_array($op['respuesta']))) {
+        $problemas[] = '«respuesta» no es un tipo ni null.';
+    }
     $reintentable = $op['reintentable'] ?? null;
     if (!is_array($reintentable) || array_keys($reintentable) !== ['automatico', 'manual', 'nunca']
         || !esListaDeTextos($reintentable['automatico']) || !esListaDeTextos($reintentable['manual'])
@@ -382,6 +418,11 @@ function generar(array $catalogo): array
         'Contrato.php' => generarContrato($catalogo['versionDelContrato']),
         'Operaciones.php' => generarOperaciones($catalogo['versionDelContrato'], $catalogo['operaciones']),
     ];
+    $raiz = arbolDeGrupos($catalogo['operaciones']);
+    $archivos['GruposDelCliente.php'] = generarRasgoDelCliente($raiz);
+    foreach (clasesDeGrupo($raiz) as $grupo) {
+        $archivos['Grupos/' . $grupo['clase'] . '.php'] = generarGrupo($grupo, $catalogo['esquemas']);
+    }
     $enums = $catalogo['enums'];
     usort($enums, static fn (array $a, array $b): int => strcmp($a['nombre'], $b['nombre']));
     foreach ($enums as $enum) {
@@ -605,5 +646,464 @@ function escribir(string $ruta, string $contenido): void
     if (file_put_contents($temporal, $contenido) !== strlen($contenido) || !rename($temporal, $ruta)) {
         @unlink($temporal);
         throw new RuntimeException("no se pudo escribir $ruta.");
+    }
+}
+
+/**
+ * `anulacion_masiva.anular` → `anulacionMasivaAnular`: un punto o un guion bajo junta las partes (guía 1, como Node).
+ */
+function camello(string $nombre): string
+{
+    $partes = preg_split('/[._]/', $nombre) ?: [];
+    $camello = (string) array_shift($partes);
+    foreach ($partes as $parte) {
+        $camello .= ucfirst($parte);
+    }
+
+    return $camello;
+}
+
+function esReservada(string $nombre): bool
+{
+    return in_array(strtolower($nombre), RESERVADAS, true);
+}
+
+/**
+ * @param list<string> $lista
+ */
+function estaEn(string $nombre, array $lista): bool
+{
+    return in_array(strtolower($nombre), array_map('strtolower', $lista), true);
+}
+
+/**
+ * El árbol de grupos (`x-sdk-group`): cada nodo con su clase, sus subgrupos y sus métodos. Sale con 2 (RuntimeException)
+ * si un nombre no es un identificador de PHP, es una palabra reservada o choca con otro: nunca se renombra solo.
+ *
+ * @param list<array<string,mixed>> $operaciones
+ *
+ * @return array{ruta: list<string>, clase: string, subgrupos: array<string, mixed>, metodos: array<string, array<string,mixed>>}
+ */
+function arbolDeGrupos(array $operaciones): array
+{
+    $raiz = ['ruta' => [], 'clase' => '', 'subgrupos' => [], 'metodos' => []];
+    $problemas = [];
+    $clases = [];
+    usort($operaciones, static fn (array $a, array $b): int => strcmp((string) $a['id'], (string) $b['id']));
+    foreach ($operaciones as $op) {
+        $id = (string) $op['id'];
+        /** @var list<string> $grupo */
+        $grupo = $op['grupo'];
+        if ($grupo === []) {
+            $problemas[] = "$id: «grupo» está vacío.";
+            continue;
+        }
+        $nodo = &$raiz;
+        foreach ($grupo as $segmento) {
+            $propiedad = camello($segmento);
+            if (!esIdentificador($propiedad)) {
+                $problemas[] = "$id: el grupo «{$segmento}» no da un nombre de propiedad de PHP.";
+                continue 2;
+            }
+            if (!isset($nodo['subgrupos'][$propiedad])) {
+                if (esReservada($propiedad)) {
+                    $problemas[] = "$id: el grupo `{$propiedad}` es una palabra reservada de PHP.";
+                    continue 2;
+                }
+                $ruta = [...$nodo['ruta'], $propiedad];
+                $miembros = $nodo['ruta'] === [] ? MIEMBROS_DEL_CLIENTE : MIEMBROS_DEL_GRUPO;
+                if (estaEn($propiedad, $miembros)) {
+                    $problemas[] = "$id: el grupo `{$propiedad}` choca con un miembro de "
+                        . ($nodo['ruta'] === [] ? 'ClienteEnrolamiento' : 'la clase del grupo') . '.';
+                    continue 2;
+                }
+                foreach (array_keys($nodo['subgrupos']) as $otro) {
+                    if (strtolower($otro) === strtolower($propiedad)) {
+                        $problemas[] = "$id: el grupo `{$propiedad}` se llama como `{$otro}` (sin distinguir mayúsculas).";
+                        continue 3;
+                    }
+                }
+                $clase = implode('', array_map(static fn (string $parte): string => ucfirst($parte), $ruta));
+                if (esReservada($clase) || isset($clases[strtolower($clase)])) {
+                    $problemas[] = "$id: la clase de grupo `{$clase}` es una palabra reservada o ya la usa otro grupo.";
+                    continue 2;
+                }
+                $clases[strtolower($clase)] = true;
+                $nodo['subgrupos'][$propiedad] = ['ruta' => $ruta, 'clase' => $clase, 'subgrupos' => [], 'metodos' => []];
+            }
+            $nodo = &$nodo['subgrupos'][$propiedad];
+        }
+        $metodo = camello((string) $op['nombre']);
+        if (!esIdentificador($metodo)) {
+            $problemas[] = "$id: el nombre «{$op['nombre']}» no da un nombre de método de PHP.";
+        } elseif (esReservada($metodo)) {
+            $problemas[] = "$id: el método `{$metodo}` es una palabra reservada de PHP.";
+        } elseif (estaEn($metodo, MIEMBROS_DEL_GRUPO) || estaEn($metodo, array_keys($nodo['metodos']))) {
+            $problemas[] = "$id: el método `{$metodo}` ya existe en su grupo.";
+        } else {
+            $nodo['metodos'][$metodo] = $op;
+        }
+        unset($nodo);
+    }
+    unset($nodo);
+    // Un subgrupo y un método con el mismo nombre en una clase confundirían: `->v1` y `->v1()`.
+    $pendientes = [$raiz];
+    while ($pendientes !== []) {
+        $nodo = array_pop($pendientes);
+        foreach ($nodo['subgrupos'] as $propiedad => $subgrupo) {
+            if (estaEn((string) $propiedad, array_keys($nodo['metodos']))) {
+                $problemas[] = '`' . implode('->', $subgrupo['ruta']) . "`: el subgrupo `{$propiedad}` se llama como un método de su grupo.";
+            }
+            $pendientes[] = $subgrupo;
+        }
+    }
+    if ($problemas !== []) {
+        throw new RuntimeException("los grupos y los métodos tienen problemas:\n  " . implode("\n  ", $problemas));
+    }
+
+    return ordenarGrupo($raiz);
+}
+
+/**
+ * @param array<string,mixed> $nodo
+ *
+ * @return array{ruta: list<string>, clase: string, subgrupos: array<string, mixed>, metodos: array<string, array<string,mixed>>}
+ */
+function ordenarGrupo(array $nodo): array
+{
+    ksort($nodo['subgrupos'], SORT_STRING);
+    ksort($nodo['metodos'], SORT_STRING);
+    foreach ($nodo['subgrupos'] as $propiedad => $subgrupo) {
+        $nodo['subgrupos'][$propiedad] = ordenarGrupo($subgrupo);
+    }
+
+    /** @var array{ruta: list<string>, clase: string, subgrupos: array<string, mixed>, metodos: array<string, array<string,mixed>>} */
+    return $nodo;
+}
+
+/**
+ * Todos los grupos bajo la raíz, en orden.
+ *
+ * @param array{subgrupos: array<string, mixed>} $nodo
+ *
+ * @return list<array{ruta: list<string>, clase: string, subgrupos: array<string, mixed>, metodos: array<string, array<string,mixed>>}>
+ */
+function clasesDeGrupo(array $nodo): array
+{
+    $clases = [];
+    /** @var array{ruta: list<string>, clase: string, subgrupos: array<string, mixed>, metodos: array<string, array<string,mixed>>} $subgrupo */
+    foreach ($nodo['subgrupos'] as $subgrupo) {
+        $clases[] = $subgrupo;
+        array_push($clases, ...clasesDeGrupo($subgrupo));
+    }
+
+    return $clases;
+}
+
+/**
+ * El rasgo que pone los grupos del primer nivel en ClienteEnrolamiento, como propiedades públicas de solo lectura.
+ *
+ * @param array{subgrupos: array<string, mixed>} $raiz
+ */
+function generarRasgoDelCliente(array $raiz): string
+{
+    $usos = '';
+    $propiedades = '';
+    $creaciones = '';
+    /** @var array{clase: string} $grupo */
+    foreach ($raiz['subgrupos'] as $propiedad => $grupo) {
+        $usos .= "use Enrolamiento\\Generated\\Grupos\\{$grupo['clase']};\n";
+        $propiedades .= "    /** Las operaciones de `\$cliente->{$propiedad}`. */\n"
+            . "    public readonly {$grupo['clase']} \${$propiedad};\n\n";
+        $creaciones .= "        \$this->{$propiedad} = new {$grupo['clase']}(\$this);\n";
+    }
+    $encabezado = ENCABEZADO;
+
+    return <<<PHP
+        <?php
+
+        $encabezado
+
+        declare(strict_types=1);
+
+        namespace Enrolamiento\\Generated;
+
+        $usos
+        /**
+         * Los grupos de operaciones de ClienteEnrolamiento, uno por `x-sdk-group` del contrato (guía 1).
+         *
+         * @internal Lo usa ClienteEnrolamiento: use los grupos desde el cliente.
+         */
+        trait GruposDelCliente
+        {
+        $propiedades    /** Crea los grupos; el constructor del cliente lo llama una vez. */
+            private function iniciarGrupos(): void
+            {
+        $creaciones    }
+        }
+
+        PHP;
+}
+
+/**
+ * La clase de un grupo: sus subgrupos como propiedades públicas de solo lectura y un método por operación.
+ *
+ * @param array{ruta: list<string>, clase: string, subgrupos: array<string, mixed>, metodos: array<string, array<string,mixed>>} $grupo
+ * @param array<mixed> $esquemas
+ */
+function generarGrupo(array $grupo, array $esquemas): string
+{
+    $clase = $grupo['clase'];
+    $acceso = '$cliente->' . implode('->', $grupo['ruta']);
+    $miembros = '';
+    $creaciones = '';
+    $volcado = [];
+    /** @var array{clase: string} $subgrupo */
+    foreach ($grupo['subgrupos'] as $propiedad => $subgrupo) {
+        $miembros .= "    /** Las operaciones de `{$acceso}->{$propiedad}`. */\n"
+            . "    public readonly {$subgrupo['clase']} \${$propiedad};\n\n";
+        $creaciones .= "        \$this->{$propiedad} = new {$subgrupo['clase']}(\$cliente);\n";
+        $volcado[] = "'{$propiedad}' => \$this->{$propiedad}";
+    }
+    $usos = "use Enrolamiento\\ClienteEnrolamiento;\n";
+    $metodos = '';
+    if ($grupo['metodos'] !== []) {
+        $usos .= "use Enrolamiento\\EnrolamientoError;\n";
+        $miembros .= "    /** @var \\Closure(string, array<array-key, mixed>, array<array-key, mixed>): mixed */\n"
+            . "    private readonly \\Closure \$llamar;\n\n";
+        $creaciones = "        \$this->llamar = \$cliente->llamarJson(...);\n" . $creaciones;
+        foreach ($grupo['metodos'] as $nombre => $op) {
+            $metodos .= "\n" . generarMetodo((string) $nombre, $op, $esquemas);
+        }
+    }
+    $debug = $volcado === [] ? '[]' : '[' . implode(', ', $volcado) . ']';
+    $tipoDebug = $volcado === [] ? 'array{}' : 'array<string, object>';
+    $encabezado = ENCABEZADO;
+
+    return <<<PHP
+        <?php
+
+        $encabezado
+
+        declare(strict_types=1);
+
+        namespace Enrolamiento\\Generated\\Grupos;
+
+        $usos
+        /**
+         * Las operaciones de `$acceso`.
+         *
+         * La crea el cliente: úsela desde él (`$acceso`), no la cree usted.
+         */
+        final class $clase
+        {
+        $miembros    /**
+             * @internal La crea ClienteEnrolamiento.
+             */
+            public function __construct(ClienteEnrolamiento \$cliente)
+            {
+        $creaciones    }
+
+            /**
+             * Para `var_dump` y `print_r`: sin el cliente (ni sus credenciales), solo los subgrupos.
+             *
+             * @return $tipoDebug
+             */
+            public function __debugInfo(): array
+            {
+                return $debug;
+            }
+        $metodos}
+
+        PHP;
+}
+
+/**
+ * Un método público por operación: `$params` con la forma cerrada de sus parámetros, `$opciones` de la llamada, y la
+ * respuesta decodificada con su forma abierta.
+ *
+ * @param array<string,mixed> $op
+ * @param array<mixed>        $esquemas
+ */
+function generarMetodo(string $nombre, array $op, array $esquemas): string
+{
+    /** @var array<string, array<string,mixed>> $parametros */
+    $parametros = $op['parametros'];
+    // `ambiente` sale de la forma si la operación no lo recibe; si lo recibe, es opcional (puede venir del cliente) y
+    // es 0 o 1 (guía 2), como lo valida Pedido.
+    $tieneAmbiente = $op['ambiente'] !== 'no';
+    $fijos = [];
+    if ($tieneAmbiente) {
+        $parametros['ambiente'] = ['tipo' => ['t' => 'enum', 'nombre' => 'Ambiente'], 'requerido' => false]
+            + ($parametros['ambiente'] ?? []);
+        $parametros['ambiente']['requerido'] = false;
+        $fijos['ambiente'] = '0|1';
+    } else {
+        unset($parametros['ambiente']);
+    }
+    $requeridos = array_filter($parametros, static fn (array $p): bool => $p['requerido'] === true);
+    $formaDeParams = $parametros === [] ? 'array{}' : TiposPhpDoc::forma($parametros, $esquemas, false, $fijos);
+
+    if ($op['respuesta'] === null) {
+        $retorno = 'null';
+    } else {
+        /** @var array<mixed> $respuesta */
+        $respuesta = $op['respuesta'];
+        // `null` también si la API responde 2xx sin cuerpo.
+        $respuesta['anulable'] = true;
+        $retorno = TiposPhpDoc::de($respuesta, $esquemas, true);
+    }
+
+    $doc = '     * ' . TiposPhpDoc::comentario(trim((string) $op['resumen']), '    ') . "\n     *\n";
+    if ($op['irreversible'] === true) {
+        $doc .= "     * **Irreversible.** No se puede deshacer: revise los parámetros antes de llamar.\n     *\n";
+    }
+    $doc .= "     * Operación `{$op['id']}` del contrato.\n     *\n"
+        . etiqueta('@param', $formaDeParams, ' $params')
+        . etiqueta('@param', FORMA_DE_OPCIONES, ' $opciones')
+        . "     *\n"
+        . etiqueta('@return', $retorno, '')
+        . "     *\n"
+        . "     * @throws EnrolamientoError ErrorDeConfiguracion sin enviar nada si los parámetros, las opciones o las\n"
+        . "     *     credenciales no sirven; ErrorDeApi o ErrorDeConexion si el pedido falla, tras los reintentos.\n";
+    $sensible = tieneCampoSensible($parametros, $esquemas, []) ? '#[\SensitiveParameter] ' : '';
+    $omision = $requeridos === [] ? ' = []' : '';
+    $id = literal((string) $op['id']);
+
+    return <<<PHP
+            /**
+        $doc     */
+            public function $nombre(
+                {$sensible}array \$params$omision,
+                #[\SensitiveParameter] array \$opciones = [],
+            ): mixed {
+                return (\$this->llamar)($id, \$params, \$opciones);
+            }
+
+        PHP;
+}
+
+/**
+ * Una etiqueta del docblock de un método, en varias líneas si no cabe en el ancho.
+ */
+function etiqueta(string $etiqueta, string $tipo, string $sufijo): string
+{
+    $prefijo = '     * ';
+    $texto = $etiqueta . ' ' . partirTipo($tipo, 0, ANCHO - strlen($prefijo)) . $sufijo;
+
+    return $prefijo . str_replace("\n", "\n" . $prefijo, $texto) . "\n";
+}
+
+/**
+ * Un tipo de PHPDoc partido en varias líneas si no cabe en `$ancho` con su sangría: cada elemento de la primera forma
+ * (`array{…}`) en su línea, y así hacia adentro. PHPStan y PhpStorm leen las formas en varias líneas.
+ */
+function partirTipo(string $tipo, int $sangria, int $ancho): string
+{
+    if ($sangria + strlen($tipo) + 16 <= $ancho) {
+        return $tipo;
+    }
+    $apertura = null;
+    $cierre = null;
+    $profundidad = 0;
+    $elementos = [];
+    $desde = 0;
+    for ($i = 0, $largo = strlen($tipo); $i < $largo; $i++) {
+        $caracter = $tipo[$i];
+        if ($caracter === "'") {
+            // Una clave entre comillas simples: se salta entera, con sus escapes.
+            for ($i++; $i < $largo && $tipo[$i] !== "'"; $i++) {
+                if ($tipo[$i] === '\\') {
+                    $i++;
+                }
+            }
+            continue;
+        }
+        if ($apertura === null) {
+            if ($caracter === '{') {
+                $apertura = $i;
+                $desde = $i + 1;
+            }
+            continue;
+        }
+        if (in_array($caracter, ['{', '<', '('], true)) {
+            $profundidad++;
+        } elseif (in_array($caracter, ['}', '>', ')'], true)) {
+            if ($caracter === '}' && $profundidad === 0) {
+                $elementos[] = substr($tipo, $desde, $i - $desde);
+                $cierre = $i;
+                break;
+            }
+            $profundidad--;
+        } elseif ($caracter === ',' && $profundidad === 0) {
+            $elementos[] = substr($tipo, $desde, $i - $desde);
+            $desde = $i + 1;
+        }
+    }
+    if ($apertura === null || $cierre === null) {
+        return $tipo;
+    }
+    $texto = substr($tipo, 0, $apertura + 1) . "\n";
+    foreach ($elementos as $elemento) {
+        $elemento = trim($elemento);
+        $texto .= str_repeat(' ', $sangria + 4) . partirTipo($elemento, $sangria + 4, $ancho)
+            . ($elemento === '...' ? '' : ',') . "\n";
+    }
+
+    return $texto . str_repeat(' ', $sangria) . substr($tipo, $cierre);
+}
+
+/**
+ * Si algún campo de los parámetros, en cualquier nivel (dentro de un objeto, una lista o un esquema), es sensible:
+ * el PFX y su contraseña también viajan dentro de `Certificado`.
+ *
+ * @param array<mixed>       $propiedades
+ * @param array<mixed>       $esquemas
+ * @param array<string,true> $vistos Los esquemas ya revisados, para no dar vueltas.
+ */
+function tieneCampoSensible(array $propiedades, array $esquemas, array $vistos): bool
+{
+    foreach ($propiedades as $nombre => $propiedad) {
+        $nombre = (string) $nombre;
+        if (in_array($nombre, SENSIBLES_EXACTOS, true)) {
+            return true;
+        }
+        foreach (SENSIBLES_CONTENIDOS as $parte) {
+            if (str_contains(strtolower($nombre), $parte)) {
+                return true;
+            }
+        }
+        if (is_array($propiedad) && is_array($propiedad['tipo'] ?? null)
+            && tipoConCampoSensible($propiedad['tipo'], $esquemas, $vistos)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
+ * @param array<mixed>       $tipo
+ * @param array<mixed>       $esquemas
+ * @param array<string,true> $vistos
+ */
+function tipoConCampoSensible(array $tipo, array $esquemas, array $vistos): bool
+{
+    switch ($tipo['t'] ?? null) {
+        case 'lista':
+        case 'mapa':
+            return is_array($tipo['de'] ?? null) && tipoConCampoSensible($tipo['de'], $esquemas, $vistos);
+        case 'objeto':
+            return is_array($tipo['propiedades'] ?? null) && tieneCampoSensible($tipo['propiedades'], $esquemas, $vistos);
+        case 'ref':
+            $nombre = $tipo['nombre'] ?? null;
+            if (!is_string($nombre) || isset($vistos[$nombre]) || !is_array($esquemas[$nombre]['propiedades'] ?? null)) {
+                return false;
+            }
+            $vistos[$nombre] = true;
+
+            return tieneCampoSensible($esquemas[$nombre]['propiedades'], $esquemas, $vistos);
+        default:
+            return false;
     }
 }

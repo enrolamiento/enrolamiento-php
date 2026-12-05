@@ -1,4 +1,14 @@
+includes:
+    # Con bleeding edge, PHPStan 2 trata `array{…}` como forma cerrada: una clave de más en `$params` (una errata)
+    # es un error. Sin él, solo lo es una clave de tipo equivocado o un requerido que falta (tests/stan/uso.php).
+    - phar://phpstan.phar/conf/bleedingEdge.neon
+
 parameters:
     level: 8
     paths:
         - src
+        - tests/stan
+    reportUnmatchedIgnoredErrors: true
+    # El constructor del cliente llama a este método del rasgo generado, que crea los grupos (de solo lectura).
+    additionalConstructors:
+        - Enrolamiento\ClienteEnrolamiento::iniciarGrupos

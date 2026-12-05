@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Enrolamiento\Tests;
 
+use PHPStan\PhpDocParser\Ast\PhpDoc\PhpDocNode;
 use PHPStan\PhpDocParser\Ast\PhpDoc\ReturnTagValueNode;
 use PHPStan\PhpDocParser\Lexer\Lexer;
 use PHPStan\PhpDocParser\Parser\ConstExprParser;
@@ -230,6 +231,79 @@ final class TiposPhpDocTest extends TestCase
         }
     }
 
+    public function testAbiertaTerminaCadaFormaEnPuntosSuspensivos(): void
+    {
+        $esquemas = [
+            'Certificacion' => ['descripcion' => null, 'propiedades' => [
+                'Id' => ['tipo' => ['t' => 'entero'], 'requerido' => true, 'descripcion' => null],
+                'Empresa' => ['tipo' => ['t' => 'ref', 'nombre' => 'Empresa', 'anulable' => true], 'requerido' => false, 'descripcion' => null],
+                'Productos' => ['tipo' => ['t' => 'lista', 'de' => ['t' => 'objeto', 'propiedades' => [
+                    'Codigo' => ['tipo' => ['t' => 'entero'], 'requerido' => true, 'descripcion' => null],
+                ]]], 'requerido' => false, 'descripcion' => null],
+            ]],
+            'Empresa' => ['descripcion' => null, 'propiedades' => [
+                'Rut' => ['tipo' => ['t' => 'texto'], 'requerido' => true, 'descripcion' => null],
+                'Matriz' => ['tipo' => ['t' => 'ref', 'nombre' => 'Empresa'], 'requerido' => false, 'descripcion' => null],
+            ]],
+        ];
+
+        $forma = TiposPhpDoc::de(['t' => 'ref', 'nombre' => 'Certificacion'], $esquemas, true);
+
+        self::assertSame(
+            'array{Id: int, Empresa?: array{Rut: string, Matriz?: array<string, mixed>, ...}|null, '
+            . 'Productos?: list<array{Codigo: int, ...}>, ...}',
+            $forma,
+        );
+        $this->assertTipoValido($forma);
+        self::assertStringNotContainsString('...', TiposPhpDoc::de(['t' => 'ref', 'nombre' => 'Certificacion'], $esquemas));
+        self::assertSame('array{a: int, ...}', TiposPhpDoc::forma(['a' => ['tipo' => ['t' => 'entero'], 'requerido' => true]], [], true));
+        self::assertSame('array<string, mixed>', TiposPhpDoc::forma([], [], true));
+    }
+
+    public function testLosTiposFijosReemplazanElDeSuClaveEnElPrimerNivel(): void
+    {
+        $propiedades = [
+            'ambiente' => ['tipo' => ['t' => 'enum', 'nombre' => 'Ambiente'], 'requerido' => true],
+            'rut' => ['tipo' => ['t' => 'texto'], 'requerido' => true],
+            'Hijo' => ['tipo' => ['t' => 'objeto', 'propiedades' => [
+                'ambiente' => ['tipo' => ['t' => 'enum', 'nombre' => 'Ambiente'], 'requerido' => true],
+            ]], 'requerido' => false],
+        ];
+
+        self::assertSame(
+            'array{ambiente: 0|1, rut: string, Hijo?: array{ambiente: int}}',
+            TiposPhpDoc::forma($propiedades, [], false, ['ambiente' => '0|1']),
+        );
+    }
+
+    public function testUnaLineaQueEmpiezaConArrobaNoEsUnaEtiqueta(): void
+    {
+        self::assertSame("Uno\n * \\@deprecated usar otro", TiposPhpDoc::comentario("Uno\n@deprecated usar otro"));
+        self::assertSame("Uno\n *   \\@x", TiposPhpDoc::comentario("Uno\r\n  @x"));
+        self::assertSame('\\@deprecated usar otro', TiposPhpDoc::comentario('@deprecated usar otro'));
+        self::assertSame('correo@dominio.cl', TiposPhpDoc::comentario('correo@dominio.cl'));
+
+        $varias = "/**\n * " . TiposPhpDoc::comentario("Uno\n@deprecated usar otro") . "\n */";
+        $una = '/** ' . TiposPhpDoc::comentario('@deprecated usar otro') . ' */';
+        $unaConSalto = '/** ' . TiposPhpDoc::comentario("Uno\n@deprecated usar otro") . ' */';
+        foreach (['varias líneas' => $varias, 'una línea' => $una, 'una línea con salto' => $unaConSalto] as $como => $doc) {
+            self::assertCount(0, $this->leer($doc)->getTags(), $como . ': ' . $doc);
+        }
+        // Sin el escape, el parser sí ve la etiqueta: la prueba no es vacía.
+        self::assertCount(1, $this->leer("/**\n * Uno\n * @deprecated usar otro\n */")->getTags());
+        self::assertCount(1, $this->leer('/** @deprecated usar otro */')->getTags());
+    }
+
+    public function testLasRespuestasAbiertasDeCadaOperacionLasAceptaElParserDePhpDoc(): void
+    {
+        $catalogo = $this->catalogo();
+        foreach ($catalogo['operaciones'] as $op) {
+            if ($op['respuesta'] !== null) {
+                $this->assertTipoValido(TiposPhpDoc::de($op['respuesta'], $catalogo['esquemas'], true), $op['id']);
+            }
+        }
+    }
+
     /**
      * La comprobación de arriba no es vacía: una forma rota no pasa.
      *
@@ -247,6 +321,15 @@ final class TiposPhpDocTest extends TestCase
     public function testUnaFormaRotaNoPasaLaComprobacion(string $tipo): void
     {
         self::assertNotNull($this->problemaDelTipo($tipo));
+    }
+
+    private function leer(string $docblock): PhpDocNode
+    {
+        $config = new ParserConfig([]);
+        $expresiones = new ConstExprParser($config);
+        $parser = new PhpDocParser($config, new TypeParser($config, $expresiones), $expresiones);
+
+        return $parser->parse(new TokenIterator((new Lexer($config))->tokenize($docblock)));
     }
 
     private function assertTipoValido(string $tipo, string $donde = ''): void

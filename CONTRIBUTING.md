@@ -2,7 +2,7 @@
 
 > **En construcción.** Este archivo describe el repositorio como quedará en la 0.1.0. Hoy existen el contrato, el
 > catálogo, `tools/pull-contract.php`, el generador de las operaciones (`tools/generate.php`, `composer generate`,
-> `composer generate:check` y `src/Generated/`, con los enums y todavía sin grupos), los transportes curl y PSR-18, los
+> `composer generate:check` y `src/Generated/`, con los enums, los grupos y un método por operación), los transportes curl y PSR-18, los
 > reintentos, las pruebas de conformidad de `webhooks.json`, `ambiente.json`, `parametros.json`, `errores.json` y
 > `reintentos.json`, y la configuración de PHPUnit y PHPStan. Todavía no existen: la integración continua
 > (`.github/workflows/`) ni la etiqueta `catalog-v1` de `sdk-conformance`. Lo mismo vale para varios archivos de la tabla de «Las doce decisiones». Este
@@ -14,7 +14,7 @@ solo hace falta para regenerar el catálogo cuando cambia el contrato (ver «El 
 ```sh
 composer install            # dependencias de desarrollo (no se commitea composer.lock: es una librería)
 composer test               # las pruebas (PHPUnit), suites unit y conformance
-composer stan               # análisis estático (PHPStan, nivel 8)
+composer stan               # análisis estático (PHPStan, nivel 8, con bleeding edge) de src/ y tests/stan/uso.php
 composer validate --strict  # composer.json
 ```
 

@@ -280,6 +280,123 @@ final class GeneradorTest extends TestCase
         self::assertSame([], $this->archivosPhp($carpeta));
     }
 
+    public function testUnaConstanteMagicaComoNombreDeEnumLlevaElSufijo(): void
+    {
+        $catalogo = $this->catalogo();
+        $catalogo['enums'][] = ['nombre' => '__DIR__', 'descripcion' => null, 'valores' => [
+            ['nombre' => 'Uno', 'valor' => 1, 'descripcion' => null],
+        ]];
+        $carpeta = $this->carpetaTemporal();
+
+        [$salida, $codigo] = $this->correrConCatalogo($catalogo, $carpeta);
+
+        self::assertSame(0, $codigo, $salida);
+        $this->assertPhpValido($carpeta . '/Enums/__DIR__Enum.php');
+    }
+
+    public function testGeneraUnaClasePorGrupoYElRasgoDelCliente(): void
+    {
+        $esperados = ['Caf', 'Certificaciones', 'CertificacionesV1', 'CertificacionesV2', 'Certificados', 'Empresas',
+            'Portabilidad', 'Respaldos'];
+        $archivos = array_values(array_filter(
+            $this->archivosPhp(__DIR__ . '/../src/Generated'),
+            static fn (string $archivo): bool => str_starts_with($archivo, 'Grupos/'),
+        ));
+
+        self::assertSame(array_map(static fn (string $c): string => "Grupos/$c.php", $esperados), $archivos);
+        self::assertFileExists(__DIR__ . '/../src/Generated/GruposDelCliente.php');
+    }
+
+    public function testElTextoDelCatalogoNoRompeNiInyectaEnElMetodo(): void
+    {
+        $catalogo = $this->catalogo();
+        $op = $this->operacion($catalogo, 'certificaciones_v1_stats');
+        $op['id'] = 'otros_v1_peligro';
+        $op['grupo'] = ['otros'];
+        $op['nombre'] = 'peligro';
+        $op['resumen'] = "Uno */ exit(9); /*\n@deprecated usar otro";
+        $catalogo['operaciones'][] = $op;
+        $carpeta = $this->carpetaTemporal();
+
+        [$salida, $codigo] = $this->correrConCatalogo($catalogo, $carpeta);
+
+        self::assertSame(0, $codigo, $salida);
+        $archivo = $carpeta . '/Grupos/Otros.php';
+        $this->assertPhpValido($archivo);
+        $texto = (string) file_get_contents($archivo);
+        self::assertStringContainsString("     * Uno *\\/ exit(9); /*\n     * \\@deprecated usar otro\n", $texto);
+        self::assertStringNotContainsString('* @deprecated', $texto);
+    }
+
+    /**
+     * @return iterable<string, array{0: array<string, mixed>, 1: string}>
+     */
+    public static function nombresQueChocan(): iterable
+    {
+        yield 'método con palabra reservada' => [['grupo' => ['caf'], 'nombre' => 'list'], 'list'];
+        yield 'método con palabra reservada tras juntar' => [['grupo' => ['caf'], 'nombre' => 'func.tion'], 'funcTion'];
+        yield 'método repetido en el grupo' => [['grupo' => ['caf'], 'nombre' => 'descargar'], 'descargar'];
+        yield 'método que da el mismo nombre' => [['grupo' => ['caf'], 'nombre' => 'anulacion.masiva_anular'], 'anulacionMasivaAnular'];
+        yield 'grupo con palabra reservada' => [['grupo' => ['class'], 'nombre' => 'uno'], 'class'];
+        yield 'grupo que choca con un método del cliente' => [['grupo' => ['llamar_json'], 'nombre' => 'uno'], 'llamarJson'];
+        yield 'grupo que choca con paraPruebas' => [['grupo' => ['paraPruebas'], 'nombre' => 'uno'], 'paraPruebas'];
+        yield 'grupo que choca con una propiedad del cliente' => [['grupo' => ['transporte'], 'nombre' => 'uno'], 'transporte'];
+        yield 'subgrupo que choca con un método del grupo' => [['grupo' => ['caf', 'descargar'], 'nombre' => 'uno'], 'descargar'];
+        yield 'grupo que no es identificador' => [['grupo' => ['caf-v2'], 'nombre' => 'uno'], 'caf-v2'];
+        yield 'nombre que no es identificador' => [['grupo' => ['caf'], 'nombre' => 'uno-dos'], 'uno-dos'];
+        yield 'dos grupos con la misma clase' => [['grupo' => ['certificaciones_v1'], 'nombre' => 'uno'], 'CertificacionesV1'];
+    }
+
+    /**
+     * @param array{grupo: list<string>, nombre: string} $cambio
+     */
+    #[DataProvider('nombresQueChocan')]
+    public function testUnNombreQueChocaSaleConDosYLoNombra(array $cambio, string $mencion): void
+    {
+        $catalogo = $this->catalogo();
+        $op = $this->operacion($catalogo, 'certificaciones_v1_stats');
+        $op['id'] = 'nueva_v1_operacion';
+        $op['grupo'] = $cambio['grupo'];
+        $op['nombre'] = $cambio['nombre'];
+        $catalogo['operaciones'][] = $op;
+        $carpeta = $this->carpetaTemporal();
+
+        [$salida, $codigo] = $this->correrConCatalogo($catalogo, $carpeta);
+
+        self::assertSame(2, $codigo, $salida);
+        self::assertStringContainsString($mencion, $salida);
+        self::assertSame([], $this->archivosPhp($carpeta));
+    }
+
+    /**
+     * La lista de miembros del cliente que usa el generador está al día: todo método o propiedad que el cliente
+     * declara (fuera de los grupos) está en ella.
+     */
+    public function testElGeneradorConoceTodosLosMiembrosDelCliente(): void
+    {
+        $fuente = (string) file_get_contents(__DIR__ . '/../tools/generate.php');
+        self::assertSame(1, preg_match('/const MIEMBROS_DEL_CLIENTE = \[(.*?)\];/s', $fuente, $coincidencia));
+        preg_match_all("/'([^']+)'/", $coincidencia[1], $nombres);
+        $conocidos = array_map('strtolower', $nombres[1]);
+
+        $cliente = new \ReflectionClass(ClienteEnrolamiento::class);
+        $grupos = new \ReflectionClass(\Enrolamiento\Generated\GruposDelCliente::class);
+        $deLosGrupos = array_merge(
+            array_map(static fn (\ReflectionProperty $p): string => $p->getName(), $grupos->getProperties()),
+            array_map(static fn (\ReflectionMethod $m): string => $m->getName(), $grupos->getMethods()),
+        );
+        $propios = array_merge(
+            array_map(static fn (\ReflectionProperty $p): string => $p->getName(), $cliente->getProperties()),
+            array_map(static fn (\ReflectionMethod $m): string => $m->getName(), $cliente->getMethods()),
+        );
+        foreach (array_diff($propios, $deLosGrupos) as $nombre) {
+            self::assertContains(strtolower($nombre), $conocidos, "Falta «{$nombre}» en MIEMBROS_DEL_CLIENTE.");
+        }
+        foreach ($grupos->getMethods() as $metodo) {
+            self::assertContains(strtolower($metodo->getName()), $conocidos, 'El método del rasgo también.');
+        }
+    }
+
     public function testUnArgumentoDesconocidoSaleConDos(): void
     {
         [$salida, $codigo] = $this->correrGenerador('--salida');
@@ -379,6 +496,21 @@ final class GeneradorTest extends TestCase
         fclose($tuberias[2]);
 
         return [$salida, proc_close($proceso)];
+    }
+
+    /**
+     * @param array{operaciones: list<array<string,mixed>>} $catalogo
+     *
+     * @return array<string,mixed>
+     */
+    private function operacion(array $catalogo, string $id): array
+    {
+        foreach ($catalogo['operaciones'] as $op) {
+            if ($op['id'] === $id) {
+                return $op;
+            }
+        }
+        self::fail("No está $id.");
     }
 
     /**

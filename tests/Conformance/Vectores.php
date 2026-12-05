@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Enrolamiento\Tests\Conformance;
 
+use Enrolamiento\ClienteEnrolamiento;
+use Enrolamiento\Generated\Operaciones;
+
 /**
  * Lee un archivo de vectores de `enrolamiento/sdk-conformance` desde la carpeta de la variable
  * `ENROLAMIENTO_VECTORES` (README de sdk-conformance, «Cómo se leen los vectores»).
@@ -85,6 +88,42 @@ final class Vectores
         }
 
         return $proveedor;
+    }
+
+    /**
+     * Llama la operación `$operacionId` de un vector por su método público: `grupo` y `nombre` del catálogo, en
+     * camelCase (guía 1: `caf_v1_anulacion_masiva_anular` es `$cliente->caf->anulacionMasivaAnular()`).
+     *
+     * @param array<array-key, mixed> $params
+     */
+    public static function llamarPorElMetodo(ClienteEnrolamiento $cliente, string $operacionId, array $params): mixed
+    {
+        $operacion = Operaciones::todas()[$operacionId] ?? throw new \RuntimeException(sprintf(
+            'El vector nombra la operación «%s», que el catálogo no tiene.',
+            $operacionId,
+        ));
+        $objeto = $cliente;
+        foreach ($operacion->grupo as $grupo) {
+            $objeto = $objeto->{self::camello($grupo)};
+        }
+        $metodo = [$objeto, self::camello($operacion->nombre)];
+        if (!is_callable($metodo)) {
+            throw new \RuntimeException(sprintf('No hay un método público para «%s».', $operacionId));
+        }
+
+        return $metodo($params);
+    }
+
+    /** `anulacion_masiva.anular` → `anulacionMasivaAnular`. */
+    private static function camello(string $nombre): string
+    {
+        $partes = preg_split('/[._]/', $nombre) ?: [];
+        $camello = (string) array_shift($partes);
+        foreach ($partes as $parte) {
+            $camello .= ucfirst($parte);
+        }
+
+        return $camello;
     }
 
     private static function carpeta(): string

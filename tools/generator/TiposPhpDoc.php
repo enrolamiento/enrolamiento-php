@@ -25,33 +25,46 @@ final class TiposPhpDoc
     /**
      * @param array<mixed> $tipo     Un tipo del catálogo (`{"t": …}`).
      * @param array<mixed> $esquemas Los `esquemas` del catálogo, por nombre.
+     * @param bool         $abierta  Cada forma, también las anidadas, termina en `...` (`array{a: int, ...}`): para las
+     *     respuestas, donde un campo nuevo de la API no debe romper el análisis estático del integrador.
      */
-    public static function de(array $tipo, array $esquemas): string
+    public static function de(array $tipo, array $esquemas, bool $abierta = false): string
     {
-        return self::tipo($tipo, $esquemas, []);
+        return self::tipo($tipo, $esquemas, [], $abierta);
     }
 
     /**
      * La forma de arreglo de unas propiedades: `array{a: int, b?: string}`. Las requeridas van sin `?`, las demás con
      * `?`; sin propiedades, `array<string, mixed>`.
      *
-     * @param array<mixed> $propiedades Las `propiedades` de un esquema u objeto, o los `parametros` de una operación.
-     * @param array<mixed> $esquemas    Los `esquemas` del catálogo, por nombre.
+     * @param array<mixed>         $propiedades Las `propiedades` de un esquema u objeto, o los `parametros` de una
+     *     operación.
+     * @param array<mixed>         $esquemas    Los `esquemas` del catálogo, por nombre.
+     * @param bool                 $abierta     Como en {@see de()}. Cerrada (por omisión), una clave que no está es
+     *     un error para PHPStan: así detecta una errata en los parámetros.
+     * @param array<string,string> $fijos       El tipo de PHPDoc de algunas claves del primer nivel, en lugar del
+     *     del catálogo: lo que el SDK acepta es más estrecho (`ambiente` es `0|1`, guía 2).
      */
-    public static function forma(array $propiedades, array $esquemas): string
+    public static function forma(array $propiedades, array $esquemas, bool $abierta = false, array $fijos = []): string
     {
-        return self::formaDe($propiedades, $esquemas, []);
+        return self::formaDe($propiedades, $esquemas, [], $abierta, $fijos);
     }
 
     /**
      * Un texto del catálogo listo para ir dentro de un docblock: un `*` seguido de `/` no cierra el comentario (queda
-     * `*\/`) y cada salto de línea sigue el comentario con `$sangria * `.
+     * `*\/`), una línea que empieza con `@` no es una etiqueta (queda `\@`) y cada salto de línea sigue el comentario
+     * con `$sangria * `.
      */
     public static function comentario(string $texto, string $sangria = ''): string
     {
         $texto = str_replace('*/', '*\\/', $texto);
+        $lineas = preg_split('/\r\n|\r|\n/', $texto) ?: [$texto];
+        $lineas = array_map(
+            static fn (string $linea): string => (string) preg_replace('/^(\s*)@/', '$1\\\\@', $linea),
+            $lineas,
+        );
 
-        return (string) preg_replace('/\r\n|\r|\n/', "\n$sangria * ", $texto);
+        return implode("\n$sangria * ", $lineas);
     }
 
     /**
@@ -59,7 +72,7 @@ final class TiposPhpDoc
      * @param array<mixed>       $esquemas
      * @param array<string,true> $expandiendo Los esquemas cuya forma se está escribiendo, para cortar la recursión.
      */
-    private static function tipo(array $tipo, array $esquemas, array $expandiendo): string
+    private static function tipo(array $tipo, array $esquemas, array $expandiendo, bool $abierta): string
     {
         $t = $tipo['t'] ?? null;
         $php = match ($t) {
@@ -68,10 +81,10 @@ final class TiposPhpDoc
             'numero' => 'float|int',
             'booleano' => 'bool',
             'cualquiera' => 'mixed',
-            'lista' => 'list<' . self::tipo(self::anidado($tipo), $esquemas, $expandiendo) . '>',
-            'mapa' => 'array<string, ' . self::tipo(self::anidado($tipo), $esquemas, $expandiendo) . '>',
-            'objeto' => self::formaDe(self::propiedadesDe($tipo, 'un objeto en línea'), $esquemas, $expandiendo),
-            'ref' => self::ref($tipo, $esquemas, $expandiendo),
+            'lista' => 'list<' . self::tipo(self::anidado($tipo), $esquemas, $expandiendo, $abierta) . '>',
+            'mapa' => 'array<string, ' . self::tipo(self::anidado($tipo), $esquemas, $expandiendo, $abierta) . '>',
+            'objeto' => self::formaDe(self::propiedadesDe($tipo, 'un objeto en línea'), $esquemas, $expandiendo, $abierta),
+            'ref' => self::ref($tipo, $esquemas, $expandiendo, $abierta),
             default => throw new RuntimeException('tipo desconocido en el catálogo: ' . json_encode($t) . '.'),
         };
         if (($tipo['anulable'] ?? false) === true && $php !== 'mixed') {
@@ -86,7 +99,7 @@ final class TiposPhpDoc
      * @param array<mixed>       $esquemas
      * @param array<string,true> $expandiendo
      */
-    private static function ref(array $tipo, array $esquemas, array $expandiendo): string
+    private static function ref(array $tipo, array $esquemas, array $expandiendo, bool $abierta): string
     {
         $nombre = $tipo['nombre'] ?? null;
         if (!is_string($nombre) || !is_array($esquemas[$nombre] ?? null)) {
@@ -97,16 +110,27 @@ final class TiposPhpDoc
         }
         $expandiendo[$nombre] = true;
 
-        return self::formaDe(self::propiedadesDe($esquemas[$nombre], "el esquema $nombre"), $esquemas, $expandiendo);
+        return self::formaDe(
+            self::propiedadesDe($esquemas[$nombre], "el esquema $nombre"),
+            $esquemas,
+            $expandiendo,
+            $abierta,
+        );
     }
 
     /**
      * @param array<mixed>       $propiedades
      * @param array<mixed>       $esquemas
-     * @param array<string,true> $expandiendo
+     * @param array<string,true>   $expandiendo
+     * @param array<string,string> $fijos       Solo en el primer nivel: las formas anidadas no los reciben.
      */
-    private static function formaDe(array $propiedades, array $esquemas, array $expandiendo): string
-    {
+    private static function formaDe(
+        array $propiedades,
+        array $esquemas,
+        array $expandiendo,
+        bool $abierta,
+        array $fijos = [],
+    ): string {
         if ($propiedades === []) {
             return self::CORTE;
         }
@@ -117,7 +141,10 @@ final class TiposPhpDoc
                 throw new RuntimeException("la propiedad «{$clave}» no trae «tipo» y «requerido».");
             }
             $elementos[] = self::clave($clave) . ($propiedad['requerido'] ? '' : '?') . ': '
-                . self::tipo($propiedad['tipo'], $esquemas, $expandiendo);
+                . ($fijos[$clave] ?? self::tipo($propiedad['tipo'], $esquemas, $expandiendo, $abierta));
+        }
+        if ($abierta) {
+            $elementos[] = '...';
         }
 
         return 'array{' . implode(', ', $elementos) . '}';

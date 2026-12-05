@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Enrolamiento;
 
 use Enrolamiento\Generated\Contrato;
+use Enrolamiento\Generated\GruposDelCliente;
 use Enrolamiento\Generated\Operaciones;
 use Enrolamiento\Interno\ClasificadorDeErrores;
 use Enrolamiento\Interno\Entorno;
@@ -22,9 +23,14 @@ use Psr\Http\Message\StreamFactoryInterface;
 
 /**
  * Cliente de la API de Enrolamiento.
+ *
+ * Las operaciones están en sus grupos, como propiedades de solo lectura (guía 1):
+ * `$cliente->certificaciones->v1->stats()`, `$cliente->caf->descargar([...])`.
  */
 final class ClienteEnrolamiento
 {
+    use GruposDelCliente;
+
     /** Versión de este SDK. Va en el `User-Agent` de cada pedido (`enrolamiento-php/<VERSION>`). */
     public const VERSION = '0.1.0';
 
@@ -66,6 +72,8 @@ final class ClienteEnrolamiento
         'fabricaDePedidos' => RequestFactoryInterface::class,
         'fabricaDeFlujos' => StreamFactoryInterface::class,
     ];
+
+    private const NO_SE_SERIALIZA = 'El cliente no se puede serializar; créelo de nuevo en cada proceso.';
 
     /** Lo que lanzó el transporte sin ser un `ErrorDeConexion` del SDK: no se copia (Review Focus 4). */
     private const FALLA_DEL_TRANSPORTE = 'el envío del pedido falló sin una respuesta de la API; el detalle no se '
@@ -146,6 +154,50 @@ final class ClienteEnrolamiento
         );
         $this->cabeceras = Validacion::cabeceras(self::PREFIJO, $opciones['cabeceras'] ?? []);
         $this->guardarPsr18($opciones);
+        $this->iniciarGrupos();
+    }
+
+    /**
+     * Para `var_dump` y `print_r`: la configuración sin las credenciales, sin los valores de las cabeceras y sin una
+     * `urlBase` propia (puede nombrar un host interno); la de omisión y la del sandbox sí se muestran.
+     *
+     * @return array<string, mixed>
+     */
+    public function __debugInfo(): array
+    {
+        return [
+            'ambiente' => $this->ambiente,
+            'urlBase' => in_array($this->urlBase, [self::URL_BASE, self::URL_DEL_SANDBOX], true)
+                ? $this->urlBase
+                : '[otra]',
+            'timeoutMs' => $this->timeoutMs,
+            'maxReintentos' => $this->maxReintentos,
+            'esperaMaximaMs' => $this->esperaMaximaMs,
+            'cabeceras' => array_keys($this->cabeceras),
+            'clienteHttp' => $this->clienteHttp === null ? null : $this->clienteHttp::class,
+        ];
+    }
+
+    /**
+     * El cliente guarda credenciales y un transporte: no se serializa.
+     *
+     * @return array<string, mixed>
+     *
+     * @throws ErrorDeConfiguracion Siempre.
+     */
+    public function __serialize(): array
+    {
+        throw new ErrorDeConfiguracion(self::NO_SE_SERIALIZA);
+    }
+
+    /**
+     * @param array<array-key, mixed> $datos
+     *
+     * @throws ErrorDeConfiguracion Siempre: un cliente no se arma desde un texto serializado.
+     */
+    public function __unserialize(array $datos): void
+    {
+        throw new ErrorDeConfiguracion(self::NO_SE_SERIALIZA);
     }
 
     /**
@@ -286,7 +338,8 @@ final class ClienteEnrolamiento
      * @param array<array-key,mixed> $params Como en {@see llamar()}.
      * @param array<array-key,mixed> $opciones Como en {@see llamar()}.
      *
-     * @return array<array-key,mixed>|string|int|float|bool|null
+     * @return mixed Un arreglo, un texto, un número, un booleano o `null`. El tipo es `mixed` a propósito: cada método
+     *     generado da en su `@return` la forma de su operación, y PHPStan no la contradice con la de aquí.
      *
      * @throws ErrorDeConfiguracion Sin enviar nada, si los parámetros, las opciones o las credenciales no sirven.
      * @throws ErrorDeConexion Si no llegó respuesta.
@@ -297,13 +350,12 @@ final class ClienteEnrolamiento
         string $operacionId,
         #[\SensitiveParameter] array $params = [],
         #[\SensitiveParameter] array $opciones = [],
-    ): array|string|int|float|bool|null {
+    ): mixed {
         $respuesta = $this->llamar($operacionId, $params, $opciones);
         if ($respuesta->cuerpo === '') {
             return null;
         }
         try {
-            /** @var array<array-key,mixed>|string|int|float|bool|null */
             return json_decode($respuesta->cuerpo, true, 512, JSON_THROW_ON_ERROR);
         } catch (\JsonException) {
             // Lo lanza el ErrorDeApi de abajo, sin encadenar.

@@ -72,7 +72,7 @@ final class ReintentosVectoresTest extends TestCase
 
         $error = null;
         try {
-            $cliente->llamar($entrada['operacion'], $entrada['params']);
+            Vectores::llamarPorElMetodo($cliente, $entrada['operacion'], $entrada['params']);
         } catch (EnrolamientoError $e) {
             $error = $e;
         }

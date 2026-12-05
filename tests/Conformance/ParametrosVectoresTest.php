@@ -11,7 +11,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * `vectors/ambiente.json` (guía 2) y `vectors/parametros.json` (guías 3 y 6) de sdk-conformance, por `llamar()`.
+ * `vectors/ambiente.json` (guía 2) y `vectors/parametros.json` (guías 3 y 6) de sdk-conformance, por los métodos públicos.
  */
 final class ParametrosVectoresTest extends TestCase
 {
@@ -70,7 +70,7 @@ final class ParametrosVectoresTest extends TestCase
         $error = null;
         try {
             $cliente = ClienteEnrolamiento::paraPruebas($opciones, $transporte);
-            $cliente->llamar($entrada['operacion'], $entrada['params']);
+            Vectores::llamarPorElMetodo($cliente, $entrada['operacion'], $entrada['params']);
         } catch (EnrolamientoError $e) {
             $error = $e;
         }
