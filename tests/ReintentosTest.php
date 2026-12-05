@@ -305,9 +305,10 @@ final class ReintentosTest extends TestCase
             $transporte,
         );
 
-        $error = $this->capturar(fn () => $cliente->llamar('certificaciones_v1_stats'));
+        $error = self::conArgumentosEnLaTraza(static fn () => $cliente->llamar('certificaciones_v1_stats'));
 
         self::assertInstanceOf(ErrorDeConexion::class, $error);
+        self::assertArrayHasKey('args', $error->getTrace()[0], 'La prueba no vio los argumentos en la traza.');
         $textos = [
             '(string) $e' => (string) $error,
             'var_export($e->getTrace())' => var_export($error->getTrace(), true),
@@ -329,11 +330,15 @@ final class ReintentosTest extends TestCase
             'maxReintentos' => 0,
         ]);
 
-        $error = $this->capturar(fn () => $cliente->llamar('certificaciones_v1_stats'));
+        $error = self::conArgumentosEnLaTraza(static fn () => $cliente->llamar('certificaciones_v1_stats'));
 
         self::assertInstanceOf(ErrorDeConexion::class, $error);
-        $textos = ['(string) $e' => (string) $error, 'var_export($e->getTrace())' => var_export($error->getTrace(), true)]
-            + self::volcados($cliente);
+        self::assertArrayHasKey('args', $error->getTrace()[0], 'La prueba no vio los argumentos en la traza.');
+        $textos = [
+            '(string) $e' => (string) $error,
+            'var_export($e->getTrace())' => var_export($error->getTrace(), true),
+            'print_r($e)' => print_r($error, true),
+        ] + self::volcados($cliente);
         foreach ($textos as $como => $texto) {
             self::assertStringNotContainsString(self::APIKEY_SEMBRADA, $texto, $como);
             self::assertStringNotContainsString(base64_encode('11111111-1:' . self::APIKEY_SEMBRADA), $texto, $como);
@@ -371,6 +376,25 @@ final class ReintentosTest extends TestCase
             $llamada();
         } catch (EnrolamientoError $e) {
             return $e;
+        }
+        self::fail('No lanzó un EnrolamientoError.');
+    }
+
+    /**
+     * Corre `$llamada` con `zend.exception_ignore_args` en 0, para que la traza del error traiga los argumentos de
+     * cada función (en local y en la CI vale 1, y entonces la traza no probaría nada), y devuelve el error. En toda
+     * versión de PHP, 8.1 incluida: después del constructor, la `apikey` nunca viaja como argumento.
+     */
+    private static function conArgumentosEnLaTraza(callable $llamada): EnrolamientoError
+    {
+        $anterior = ini_get('zend.exception_ignore_args');
+        ini_set('zend.exception_ignore_args', '0');
+        try {
+            $llamada();
+        } catch (EnrolamientoError $e) {
+            return $e;
+        } finally {
+            ini_set('zend.exception_ignore_args', $anterior === false ? '1' : $anterior);
         }
         self::fail('No lanzó un EnrolamientoError.');
     }
