@@ -270,12 +270,12 @@ puede cortarla antes:
 
 Corra las operaciones de CAF desde una cola (Laravel Queues, Symfony Messenger) o un cron, no dentro del request de
 una página. Y si un `caf->descargar()` quedó en duda, **no lo repita**: el SII pudo timbrar el CAF. Queda en duda si
-se cortó sin respuesta (`ErrorDeConexion`), si la capa de entrada respondió 504 sin código (`ErrorDeTiempoAgotado`)
-o si llegó un 2xx que el SDK no puede leer (un `ErrorDeApi` con `status` menor que 300, como una página HTML del
-SII). Entonces:
+se cortó sin respuesta (`ErrorDeConexion`), si la capa de entrada respondió 504 sin código (`ErrorDeTiempoAgotado`),
+si llegó un 2xx que el SDK no puede leer (un `ErrorDeApi` con `status` menor que 300, como una página HTML del SII)
+o si llegó un 2xx vacío. Entonces:
 
-1. Anote una revisión pendiente, con el `FolioInicial` de su último CAF (0 si no tenía ninguno). Guárdela por RUT,
-   tipo de documento y `ambiente`: `caf->reobtener` responde por esos tres.
+1. Anote una revisión pendiente, con la hora y el `FolioInicial` de su último CAF (0 si no tenía ninguno). Guárdela
+   por RUT, tipo de documento y `ambiente`: `caf->reobtener` responde por esos tres.
 2. En una corrida posterior, pasados más de 5 minutos (el pedido en duda pudo quedar en cola tras el control de
    concurrencia y después en el SII), llame a `caf->reobtener()` sin `folioInicial` y con `descargarCafAntiguos`.
    Devuelve el último CAF timbrado, en base64, sin timbrar otro.
@@ -295,12 +295,15 @@ use Enrolamiento\ErrorDeApi;
 use Enrolamiento\ErrorDeConexion;
 use Enrolamiento\ErrorDeTiempoAgotado;
 
-// De su aplicación, en su base de datos. $clave es [rut, tipoDocumento, ambiente].
-function revisionPendiente(array $clave): ?array { return null; } // null, o ['desde' => time(), 'ultimoFolio' => int]
-function marcarRevisionPendiente(array $clave, int $ultimoFolio): void {}
-function borrarRevisionPendiente(array $clave): void {}
-function ultimoFolioInicial(array $clave): int { return 0; } // El FolioInicial de su último CAF; 0 si no tiene.
-function guardarCaf(array $clave, string $caf): void {}
+// Impleméntelas con su base de datos: hasta entonces lanzan, para que nada corra sin guardar la revisión.
+// $clave es [rut, tipoDocumento, ambiente]. revisionPendiente() devuelve null o ['desde' => int, 'ultimoFolio' => int];
+// ultimoFolioInicial(), el FolioInicial de su último CAF, o 0 si no tiene.
+function sinImplementar(string $f): never { throw new \LogicException("Implemente {$f}() con su base de datos."); }
+function revisionPendiente(array $clave): ?array { sinImplementar(__FUNCTION__); }
+function marcarRevisionPendiente(array $clave, int $ultimoFolio, int $desde): void { sinImplementar(__FUNCTION__); }
+function borrarRevisionPendiente(array $clave): void { sinImplementar(__FUNCTION__); }
+function ultimoFolioInicial(array $clave): int { sinImplementar(__FUNCTION__); }
+function guardarCaf(array $clave, string $caf): void { sinImplementar(__FUNCTION__); }
 
 /** El FolioInicial de un CAF en base64, como lo devuelve la API: 0 si está vacío, null si no se puede leer. */
 function folioInicial(?string $caf): ?int
@@ -333,25 +336,34 @@ function descargarCaf(ClienteEnrolamiento $enrolamiento, array $pedido, int $can
                 'Revisión de CAF pendiente sin resolver: revísela a mano antes de volver a descargar.',
             );
         }
-        borrarRevisionPendiente($clave);
         if ($folio > $revision['ultimoFolio']) {
-            guardarCaf($clave, (string) $caf); // Es el CAF del pedido en duda.
+            guardarCaf($clave, (string) $caf); // Es el CAF del pedido en duda. Primero guardarlo, después borrar.
+            borrarRevisionPendiente($clave);
 
             return;
         }
         // No hay uno nuevo: el pedido en duda no timbró nada. Ahora sí se puede volver a descargar.
+        borrarRevisionPendiente($clave);
     }
 
     try {
-        guardarCaf($clave, (string) $enrolamiento->caf->descargar($pedido + ['cantidad' => $cantidad]));
+        $caf = $enrolamiento->caf->descargar($pedido + ['cantidad' => $cantidad]);
     } catch (ErrorDeConexion | ErrorDeTiempoAgotado $error) {
-        marcarRevisionPendiente($clave, ultimoFolioInicial($clave)); // En duda: no lo repita.
+        $caf = null; // Sin respuesta: en duda.
     } catch (ErrorDeApi $error) {
         if (get_class($error) !== ErrorDeApi::class || $error->status >= 300) {
             throw $error; // Un rechazo: decida por $error->codigo.
         }
-        marcarRevisionPendiente($clave, ultimoFolioInicial($clave)); // Un 2xx ilegible: también en duda.
+        $caf = null; // Un 2xx ilegible: también en duda.
     }
+    // En duda, o un 2xx vacío: no lo repita; la próxima corrida revisa. (Con el RUT de prueba 1-9, descargar responde
+    // vacío siempre, así que cada corrida alterna entre anotar la revisión y resolverla.)
+    if ($caf === null || $caf === '') {
+        marcarRevisionPendiente($clave, ultimoFolioInicial($clave), time());
+
+        return;
+    }
+    guardarCaf($clave, $caf);
 }
 
 descargarCaf(new ClienteEnrolamiento(), [
@@ -363,9 +375,8 @@ descargarCaf(new ClienteEnrolamiento(), [
 ], 100);
 ```
 
-`marcarRevisionPendiente` guarda también la hora (`time()`) en `desde`. Si `caf->reobtener` falla, la excepción sale
-del script y la revisión sigue pendiente: no repita la descarga. Con `UNKNOWN_ERROR_CAF`, que el ejemplo evita con
-`descargarCafAntiguos`, repita la revisión con ese parámetro; si falla con otro código, escriba a soporte.
+Si `caf->reobtener` falla, la excepción sale del script y la revisión sigue pendiente: no repita la descarga. Si
+`UNKNOWN_ERROR_CAF` sigue aun con `descargarCafAntiguos`, revise a mano con `caf->listar` o escriba a soporte.
 
 ## Webhooks
 
