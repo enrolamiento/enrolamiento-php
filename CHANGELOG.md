@@ -5,3 +5,57 @@ Todos los cambios relevantes de este paquete se anotan aquí. El formato sigue
 [Versionado Semántico](https://semver.org/lang/es/).
 
 ## Sin publicar
+
+## 0.1.0 - 2026-12-05
+
+Primera versión, 0.1.0, generada del contrato 1.19.0.
+
+### Agregado
+
+- `ClienteEnrolamiento`, con un arreglo de opciones: `usuario`, `apikey`, `ambiente`, `urlBase`, `timeoutMs` (65000
+  por intento), `maxReintentos` (2, de 0 a 10), `esperaMaximaMs` (30000), `cabeceras`, y `clienteHttp`,
+  `fabricaDePedidos` y `fabricaDeFlujos`. Sin `usuario` o sin `apikey`, lee la que falte de `ENROLAMIENTO_USUARIO` o
+  `ENROLAMIENTO_APIKEY` en cada pedido, de `$_SERVER`, `$_ENV` o `getenv()`, en ese orden (así ve el `.env` de
+  Symfony). Una opción que no existe lanza `ErrorDeConfiguracion`. `urlBase` acepta solo `https`, o `http` hacia
+  `localhost`, `127.0.0.1` o `[::1]`, sin credenciales, query ni fragmento.
+- Un método por operación del contrato 1.19.0 (34), en grupos del cliente (`$cliente->caf->descargar()`,
+  `$cliente->certificaciones->v1->consultar()`). Cada uno recibe un arreglo con los nombres de campo de la API (las
+  cabeceras sin `X-` y en camelCase: `consultarSii`) y un segundo arreglo opcional con `timeoutMs`, `maxReintentos` y
+  `cabeceras` para esa llamada. Devuelve el JSON de la respuesta como arreglo, o el texto, el entero o el booleano que
+  responda la operación, y `null` si la respuesta 2xx llegó vacía. El PHPDoc de cada método trae la forma de sus
+  parámetros y de su respuesta (`array{…}`) para PHPStan y PhpStorm. Los enums del contrato son clases de constantes
+  enteras en `Enrolamiento\Generated\Enums` (`Ambiente::HOMOLOGACION`, `EstadoCertificacion::COMPLETADA`).
+- Una clave que la operación no recibe (una errata como `ambiete`) lanza `ErrorDeConfiguracion` con una sugerencia
+  («¿quiso decir `ambiente`?»), sin enviar el pedido. También lo lanzan, sin enviar nada, un parámetro de ruta que
+  falta o viene vacío, un parámetro de ruta o de query que no es texto, número finito ni booleano, y un cuerpo que no
+  se puede convertir a JSON (un texto en ISO-8859-1, por ejemplo).
+- `ambiente` obligatorio en las 15 operaciones que lo reciben, del cliente o de la llamada: sin él, o con un valor que
+  no sea el entero 0 (homologación) o 1 (producción), lanza `ErrorDeConfiguracion` sin enviar el pedido. `'0'` (de
+  `getenv`), `0.0`, `false` y `true` también lo lanzan.
+- Errores tipados: `EnrolamientoError` (extiende `\RuntimeException`) y sus familias `ErrorDeApi` (`ErrorDeNegocio`,
+  `ErrorDeAutenticacion`, `ErrorDeLimite`, `ErrorDeTiempoAgotado`, `ErrorDeFramework`), `ErrorDeConexion`,
+  `ErrorDeConfiguracion` y `ErrorDeFirma`. Un 2xx con un contenido que no es JSON (una página HTML) es `ErrorDeApi`
+  con su `status` y el contenido en `cuerpo`, nunca una `JsonException` ni un `null`; el HTML de un WAF o de un proxy
+  nunca queda como `mensaje`.
+- Reintentos según el contrato (`x-idempotente` y `x-reintentable` de cada operación), con espera exponencial o la de
+  `Retry-After`: sin respuesta, o con un 504 de la capa de entrada, solo se repite una operación idempotente, así que
+  `caf->descargar()` no se repite tras quedarse sin respuesta.
+- Transporte con `ext-curl`, sin Guzzle ni otro cliente HTTP, creado en el primer pedido; o un cliente PSR-18 propio
+  con sus fábricas PSR-17 (`clienteHttp`, `fabricaDePedidos` y `fabricaDeFlujos`, las tres juntas). Lo que lance el
+  transporte es `ErrorDeConexion` con un mensaje fijo, sin la URL. Sin un paquete de certificados de CA (errores 60 y
+  77 de curl, frecuentes en PHP para Windows), el mensaje dice que configure `curl.cainfo` y `openssl.cafile`.
+- Las credenciales no quedan a la vista: `var_dump`, `print_r`, `var_export` y `json_encode` del cliente no muestran
+  el usuario ni la APIKey, y `var_dump` y `print_r` tampoco los valores de `cabeceras` ni una `urlBase` propia. El
+  cliente no se serializa (`serialize` lanza `ErrorDeConfiguracion`), y los parámetros que reciben credenciales llevan
+  `#[\SensitiveParameter]`. Ningún mensaje de error muestra el valor de un parámetro de texto, la APIKey ni la
+  `urlBase`.
+- `Webhooks::verificar()`, con las cabeceras de `getallheaders()`, de Laravel o Symfony, de `getHeaders()` de PSR-7,
+  de `$_SERVER` o de una función, el secreto de `ENROLAMIENTO_WEBHOOK_SECRETO` o de la opción `secreto`, y una
+  tolerancia de 5 minutos para la fecha (`toleranciaMs`). `Webhooks::firmar()` firma un cuerpo como la API, para las
+  pruebas del integrador.
+- `ClienteEnrolamiento::VERSION`, la versión del SDK, que va en el `User-Agent` (`enrolamiento-php/0.1.0`);
+  `ClienteEnrolamiento::VERSION_DEL_CONTRATO`, la del contrato del que se generó, y
+  `ClienteEnrolamiento::URL_DEL_SANDBOX` (`https://sandbox.enrolamiento.cl`), para probar el SDK sin cuenta.
+- PHP 8.1 o posterior con `ext-curl` y `ext-json`. Las únicas dependencias son las interfaces `psr/http-client`,
+  `psr/http-factory` y `psr/http-message` (1.1 o 2.0). El paquete trae solo `src/`, `README.md`, `LICENSE`,
+  `CHANGELOG.md` y `composer.json`.

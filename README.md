@@ -1,9 +1,5 @@
 # Enrolamiento
 
-> **Todavía no está en Packagist.** La primera versión, 0.1.0, viene pronto: hasta entonces,
-> `composer require enrolamiento/enrolamiento` no la encuentra. Siga su publicación en las
-> [Releases](https://github.com/enrolamiento/enrolamiento-php/releases) de este repositorio.
-
 SDK oficial de la [API de Enrolamiento](https://developers.enrolamiento.cl) para PHP: certificación de emisores de
 documentos tributarios electrónicos ante el SII, folios (CAF), certificados digitales, datos de empresas,
 portabilidad y respaldos MiPyme. Arma la autenticación, clasifica los errores, reintenta lo que el contrato de la API
@@ -103,10 +99,11 @@ Cada método recibe un solo arreglo con los nombres de campo de la API, sin trad
 usted no pone no se envían. Un segundo arreglo, opcional, cambia `timeoutMs`, `maxReintentos` y `cabeceras` solo
 para esa llamada.
 
-**Una errata en una clave** (`ambeinte`, `tipodocumento`) nunca se envía: el SDK la detecta siempre, al llamar, y
-lanza `ErrorDeConfiguracion` con una sugerencia («¿quiso decir `ambiente`?»), sin llamar a la API. Cada método trae
-además la forma de su arreglo en PHPDoc (`@param array{rut: string, tipoDocumento: int, ambiente?: 0|1, …}`), que
-PhpStorm usa para autocompletar. PHPStan 2 avisa antes de ejecutar de un tipo equivocado o de un parámetro
+**Una errata en una clave** (`ambiete`, `tipodocumento`) nunca se envía: el SDK la detecta siempre, al llamar, y
+lanza `ErrorDeConfiguracion` con una sugerencia («¿quiso decir `ambiente`?»), sin llamar a la API. Una errata a más
+de una letra de la clave (`ambeinte`) se rechaza igual, sin sugerencia. Cada método trae además la forma de su
+arreglo en PHPDoc (`@param array{rut: string, tipoDocumento: int, ambiente?: 0|1, …}`), que PhpStorm usa para
+autocompletar. PHPStan 2 avisa antes de ejecutar de un tipo equivocado o de un parámetro
 requerido que falta, pero una clave de más, como una errata, la avisa solo con
 [bleeding edge](https://phpstan.org/blog/what-is-bleeding-edge) activado:
 
