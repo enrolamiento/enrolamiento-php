@@ -53,8 +53,8 @@ final class ClasificadorDeErrores
         . 'puede venir de un intermediario, como un firewall o un proxy.';
 
     /** Para un HTML que la API sí escribió (con código, o en el `Message` del framework). */
-    private const MENSAJE_HTML = 'El mensaje del error viene en HTML y no se muestra aquí; el texto completo está '
-        . 'en «cuerpo».';
+    private const MENSAJE_HTML = 'El mensaje del error viene en HTML y no se muestra aquí; la respuesta completa está '
+        . 'en el error.';
 
     private function __construct()
     {

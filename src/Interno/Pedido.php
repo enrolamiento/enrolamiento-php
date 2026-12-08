@@ -50,7 +50,8 @@ final class Pedido
         #[\SensitiveParameter] array $params,
         #[\SensitiveParameter] array $opciones,
         ?int $ambienteDelCliente,
-        string $urlBase,
+        // Una urlBase propia puede nombrar un host interno: fuera de la traza, como las credenciales.
+        #[\SensitiveParameter] string $urlBase,
         #[\SensitiveParameter] array $cabecerasDelCliente,
         int $timeoutMs,
         int $maxReintentos,

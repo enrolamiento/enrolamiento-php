@@ -32,7 +32,7 @@ final class ClienteEnrolamiento
     use GruposDelCliente;
 
     /** Versión de este SDK. Va en el `User-Agent` de cada pedido (`enrolamiento-php/<VERSION>`). */
-    public const VERSION = '0.1.0';
+    public const VERSION = '0.1.1';
 
     /** `info.version` del contrato de la API del que se generó este SDK (guía 11). */
     public const VERSION_DEL_CONTRATO = Contrato::VERSION_DEL_CONTRATO;
@@ -73,6 +73,18 @@ final class ClienteEnrolamiento
         'fabricaDeFlujos' => StreamFactoryInterface::class,
     ];
 
+    /** El texto fijo «2xx no JSON» de la guía 5: sin nombrar un campo, igual en todos los SDK. */
+    private const MENSAJE_2XX_NO_JSON = 'La API respondió con éxito (status 2xx), pero con un cuerpo que no es JSON. '
+        . 'La operación pudo realizarse: verifique su resultado antes de repetirla, porque repetirla podría hacerla '
+        . 'dos veces (por ejemplo, timbrar folios otra vez). El SDK no la reintenta. La respuesta completa está en el '
+        . 'error.';
+
+    /** El BOM de UTF-8: uno solo al comienzo de un cuerpo 2xx se ignora (guía 5). */
+    private const BOM = "\xEF\xBB\xBF";
+
+    /** El blanco de JSON: espacio, `\t`, `\n` y `\r`. Ni U+00A0 ni NUL (guía 5). */
+    private const BLANCO_DE_JSON = " \t\n\r";
+
     private const NO_SE_SERIALIZA = 'El cliente no se puede serializar; créelo de nuevo en cada proceso.';
 
     /** Lo que lanzó el transporte sin ser un `ErrorDeConexion` del SDK: no se copia (Review Focus 4). */
@@ -88,11 +100,19 @@ final class ClienteEnrolamiento
     private ?Secreto $apikey;
     /** @var 0|1|null */
     private ?int $ambiente;
-    private string $urlBase;
+    /**
+     * También en un {@see Secreto}: una `urlBase` propia puede nombrar un host interno, y `var_export` y `(array)`
+     * leen las propiedades sin pasar por {@see __debugInfo()}.
+     */
+    private Secreto $urlBase;
     private int $timeoutMs;
     private int $maxReintentos;
     private int $esperaMaximaMs;
-    /** @var array<string,string> */
+    /**
+     * Los valores, cada uno en un {@see Secreto}: una cabecera de proxy puede llevar un token. Los nombres sí se ven.
+     *
+     * @var array<string,Secreto>
+     */
     private array $cabeceras;
 
     private ?ClientInterface $clienteHttp = null;
@@ -130,7 +150,7 @@ final class ClienteEnrolamiento
         $this->ambiente = isset($opciones['ambiente'])
             ? Validacion::ambiente(self::PREFIJO, $opciones['ambiente'])
             : null;
-        $this->urlBase = Validacion::urlBase(self::PREFIJO, $opciones['urlBase'] ?? self::URL_BASE);
+        $this->urlBase = Secreto::de(Validacion::urlBase(self::PREFIJO, $opciones['urlBase'] ?? self::URL_BASE));
         $this->timeoutMs = Validacion::entero(
             self::PREFIJO,
             'timeoutMs',
@@ -152,7 +172,10 @@ final class ClienteEnrolamiento
             0,
             Validacion::MILISEGUNDOS_MAXIMOS,
         );
-        $this->cabeceras = Validacion::cabeceras(self::PREFIJO, $opciones['cabeceras'] ?? []);
+        $this->cabeceras = array_map(
+            static fn (string $valor): Secreto => Secreto::de($valor),
+            Validacion::cabeceras(self::PREFIJO, $opciones['cabeceras'] ?? []),
+        );
         $this->guardarPsr18($opciones);
         $this->iniciarGrupos();
     }
@@ -165,11 +188,11 @@ final class ClienteEnrolamiento
      */
     public function __debugInfo(): array
     {
+        $urlBase = $this->urlBase->revelar();
+
         return [
             'ambiente' => $this->ambiente,
-            'urlBase' => in_array($this->urlBase, [self::URL_BASE, self::URL_DEL_SANDBOX], true)
-                ? $this->urlBase
-                : '[otra]',
+            'urlBase' => in_array($urlBase, [self::URL_BASE, self::URL_DEL_SANDBOX], true) ? $urlBase : '[otra]',
             'timeoutMs' => $this->timeoutMs,
             'maxReintentos' => $this->maxReintentos,
             'esperaMaximaMs' => $this->esperaMaximaMs,
@@ -254,8 +277,8 @@ final class ClienteEnrolamiento
                 $params,
                 $opciones,
                 $this->ambiente,
-                $this->urlBase,
-                $this->cabeceras,
+                $this->urlBase->revelar(),
+                array_map(static fn (Secreto $valor): string => $valor->revelar(), $this->cabeceras),
                 $this->timeoutMs,
                 $this->maxReintentos,
                 $this->esperaMaximaMs,
@@ -329,9 +352,10 @@ final class ClienteEnrolamiento
     }
 
     /**
-     * Como {@see llamar()}, pero devuelve el cuerpo de la respuesta 2xx decodificado: `null` si viene vacío; si no,
-     * el JSON como arreglo asociativo (un objeto o una lista) o como valor simple (texto, número o booleano). La
-     * entrada de los métodos generados.
+     * Como {@see llamar()}, pero devuelve el cuerpo de la respuesta 2xx decodificado (guía 5, «Un 2xx que no es
+     * JSON»): `null` si, sin un BOM al comienzo, queda vacío o con solo blanco de JSON; si no, el JSON como arreglo
+     * asociativo (un objeto o una lista) o como valor simple (texto, número, booleano o `null`). Un byte que no es
+     * UTF-8 se lee como U+FFFD. La entrada de los métodos generados.
      *
      * @internal No es parte de la API pública del SDK: use los métodos de cada grupo.
      *
@@ -344,7 +368,8 @@ final class ClienteEnrolamiento
      * @throws ErrorDeConfiguracion Sin enviar nada, si los parámetros, las opciones o las credenciales no sirven.
      * @throws ErrorDeConexion Si no llegó respuesta.
      * @throws ErrorDeApi Si la respuesta no es 2xx, o si es 2xx y su cuerpo no es JSON (una página HTML, por
-     *     ejemplo): entonces con el `status` de la respuesta y el cuerpo en `cuerpo` (Review Focus 3).
+     *     ejemplo): entonces la clase base, con el `status` de la respuesta, el cuerpo completo en `cuerpo` y sin
+     *     reintentar: la operación pudo realizarse.
      */
     public function llamarJson(
         string $operacionId,
@@ -352,25 +377,26 @@ final class ClienteEnrolamiento
         #[\SensitiveParameter] array $opciones = [],
     ): mixed {
         $respuesta = $this->llamar($operacionId, $params, $opciones);
-        if ($respuesta->cuerpo === '') {
+        $json = str_starts_with($respuesta->cuerpo, self::BOM)
+            ? substr($respuesta->cuerpo, strlen(self::BOM))
+            : $respuesta->cuerpo;
+        if (trim($json, self::BLANCO_DE_JSON) === '') {
             return null;
         }
         try {
-            return json_decode($respuesta->cuerpo, true, 512, JSON_THROW_ON_ERROR);
+            return json_decode($json, true, 512, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
         } catch (\JsonException) {
             // Lo lanza el ErrorDeApi de abajo, sin encadenar.
         }
 
-        // La API misma respondió 2xx (no un intermediario): un texto fijo, sin nada del cuerpo.
+        // Un texto fijo, sin nada del cuerpo, que sigue completo en `cuerpo`. Nunca se reintenta: `llamar()` ya
+        // devolvió el 2xx.
         throw new ErrorDeApi(
             $operacionId,
             $respuesta->status,
             null,
             null,
-            sprintf(
-                'La API respondió %d con un contenido que no es JSON; revise el campo `cuerpo` del error.',
-                $respuesta->status,
-            ),
+            self::MENSAJE_2XX_NO_JSON,
             null,
             $respuesta->cabeceras,
             $respuesta->cuerpo,

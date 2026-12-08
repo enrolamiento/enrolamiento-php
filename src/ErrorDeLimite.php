@@ -15,6 +15,9 @@ class ErrorDeLimite extends ErrorDeApi
 
     /**
      * @param array<string,string> $cabeceras
+     *
+     * @internal Lo crea el SDK. La firma del constructor no es parte de la API pública y puede cambiar sin aviso:
+     *     no lo instancie ni lo extienda.
      */
     public function __construct(
         string $operacion,

@@ -7,6 +7,9 @@ namespace Enrolamiento;
 /**
  * La API respondió con un status que no es 2xx. Las subclases dicen de qué familia es el error; decida por la clase
  * y por `codigo`, nunca por `mensaje`.
+ *
+ * La clase base, sin subclase, es además un 2xx cuyo cuerpo no es JSON (una página HTML, por ejemplo): la operación
+ * pudo realizarse, así que verifique su resultado antes de repetirla. El SDK no la reintenta.
  */
 class ErrorDeApi extends EnrolamientoError
 {
@@ -56,6 +59,9 @@ class ErrorDeApi extends EnrolamientoError
      * @param string $mensaje Mensaje para una persona; si viene vacío o en blanco, se usa uno por omisión.
      * @param string|null $reintentable `si`, `no`, `desconocido` o `null`.
      * @param array<string,string> $cabeceras Cabeceras de la respuesta; los nombres se guardan en minúsculas.
+     *
+     * @internal Lo crea el SDK. La firma del constructor no es parte de la API pública y puede cambiar sin aviso:
+     *     no lo instancie ni lo extienda.
      */
     public function __construct(
         string $operacion,

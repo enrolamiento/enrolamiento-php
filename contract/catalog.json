@@ -3,6 +3,7 @@
     {
       "descripcion": "Ambientes del SII.",
       "nombre": "Ambiente",
+      "tipo": "entero",
       "valores": [
         {
           "descripcion": "Homologación.",
@@ -19,6 +20,7 @@
     {
       "descripcion": "Clasificaciones de los tipos de errores.",
       "nombre": "ClasificacionError",
+      "tipo": "entero",
       "valores": [
         {
           "descripcion": "No se encuentra en error.",
@@ -45,6 +47,7 @@
     {
       "descripcion": "Posible estados de la certificación.",
       "nombre": "EstadoCertificacion",
+      "tipo": "entero",
       "valores": [
         {
           "descripcion": "Creada, pero no comenzada aún.",
@@ -71,6 +74,7 @@
     {
       "descripcion": "Etapas por las que transita la certificación.",
       "nombre": "EtapaCertificacion",
+      "tipo": "entero",
       "valores": [
         {
           "descripcion": "En verificación del SII. Usualmente el representante legal puede tener situaciones pendientes en el SII.",
@@ -102,6 +106,7 @@
     {
       "descripcion": "Pasos por los que transita la certificación en el SII.",
       "nombre": "PasoCertificacion",
+      "tipo": "entero",
       "valores": [
         {
           "descripcion": "Aún no comienza el proceso.",
@@ -138,6 +143,7 @@
     {
       "descripcion": "Procesos que se pueden reiniciar de la certificación.",
       "nombre": "ReiniciarProceso",
+      "tipo": "entero",
       "valores": [
         {
           "descripcion": "Reiniciar la certificación para que comience desde el set de prueba nuevamente.",
@@ -159,6 +165,7 @@
     {
       "descripcion": "Sets posibles a certificar.",
       "nombre": "Set",
+      "tipo": "entero",
       "valores": [
         {
           "descripcion": "SET Básico (33, 56, 61)",

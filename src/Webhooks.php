@@ -52,8 +52,8 @@ final class Webhooks
      *     `getallheaders()`, `$request->headers->all()` de Laravel o Symfony y `getHeaders()` de PSR-7 (de cada
      *     lista se usa el primer valor), `$_SERVER` (`HTTP_X_ENROLAMIENTO_FECHA` y `HTTP_X_ENROLAMIENTO_FIRMA`) o una
      *     función que recibe el nombre de la cabecera y devuelve su valor o `null`.
-     * @param array<string,mixed> $opciones `secreto` (texto; por omisión, la variable de entorno
-     *     `ENROLAMIENTO_WEBHOOK_SECRETO`, leída en cada llamada), `toleranciaMs` (entero; la diferencia máxima entre
+     * @param array{secreto?: string|null, toleranciaMs?: int|null, ahora?: int|null}|array<string,mixed> $opciones
+     *     `secreto` (texto; por omisión, la variable de entorno `ENROLAMIENTO_WEBHOOK_SECRETO`, leída en cada llamada), `toleranciaMs` (entero; la diferencia máxima entre
      *     `X-Enrolamiento-Fecha` y el reloj, hacia atrás o hacia adelante; por omisión 300000, 5 minutos) y `ahora`
      *     (entero; el reloj, en milisegundos desde 1970; por omisión, la hora actual). Se validan al llamar: una
      *     clave desconocida o un valor de otro tipo lanza `ErrorDeConfiguracion`.
@@ -68,23 +68,7 @@ final class Webhooks
         #[\SensitiveParameter] array|callable $cabeceras,
         #[\SensitiveParameter] array $opciones = [],
     ): array {
-        $secreto = self::resolverSecreto($opciones['secreto'] ?? null);
-        foreach (array_keys($opciones) as $clave) {
-            if (!in_array($clave, self::OPCIONES, true)) {
-                throw new ErrorDeConfiguracion(sprintf(
-                    'Webhooks::verificar: la opción «%s» no existe; las opciones son secreto, toleranciaMs y ahora.',
-                    self::paraMensaje((string) $clave),
-                ));
-            }
-        }
-        $tolerancia = $opciones['toleranciaMs'] ?? self::TOLERANCIA_MS;
-        if (!is_int($tolerancia) || $tolerancia < 0) {
-            throw new ErrorDeConfiguracion('`toleranciaMs` debe ser un entero de milisegundos, mayor o igual a 0.');
-        }
-        $ahora = $opciones['ahora'] ?? (int) floor(microtime(true) * 1000);
-        if (!is_int($ahora)) {
-            throw new ErrorDeConfiguracion('`ahora` debe ser un entero de milisegundos desde 1970.');
-        }
+        [$secreto, $tolerancia, $ahora] = self::validarOpciones($opciones);
 
         $fecha = self::exigirCabecera($cabeceras, self::CABECERA_FECHA);
         $firma = self::exigirCabecera($cabeceras, self::CABECERA_FIRMA);
@@ -123,6 +107,41 @@ final class Webhooks
             self::CABECERA_FECHA => $fecha,
             self::CABECERA_FIRMA => self::PREFIJO_FIRMA . self::calcularFirma($secreto, $fecha, $cuerpo),
         ];
+    }
+
+    /**
+     * Valida las opciones de {@see verificar()} y devuelve el secreto, la tolerancia y el reloj. Recibe cualquier
+     * arreglo, no la forma del `@param` de `verificar()`: quien integra puede pasar otra cosa, y esto es lo que lo
+     * detiene.
+     *
+     * @param array<array-key,mixed> $opciones
+     *
+     * @return array{0: string, 1: int, 2: int}
+     *
+     * @throws ErrorDeConfiguracion
+     */
+    private static function validarOpciones(#[\SensitiveParameter] array $opciones): array
+    {
+        // Las claves primero: con la errata `secret`, el error nombra la clave y no «falta el secreto» (M6).
+        foreach (array_keys($opciones) as $clave) {
+            if (!in_array($clave, self::OPCIONES, true)) {
+                throw new ErrorDeConfiguracion(sprintf(
+                    'Webhooks::verificar: la opción «%s» no existe; las opciones son secreto, toleranciaMs y ahora.',
+                    self::paraMensaje((string) $clave),
+                ));
+            }
+        }
+        $secreto = self::resolverSecreto($opciones['secreto'] ?? null);
+        $tolerancia = $opciones['toleranciaMs'] ?? self::TOLERANCIA_MS;
+        if (!is_int($tolerancia) || $tolerancia < 0) {
+            throw new ErrorDeConfiguracion('`toleranciaMs` debe ser un entero de milisegundos, mayor o igual a 0.');
+        }
+        $ahora = $opciones['ahora'] ?? (int) floor(microtime(true) * 1000);
+        if (!is_int($ahora)) {
+            throw new ErrorDeConfiguracion('`ahora` debe ser un entero de milisegundos desde 1970.');
+        }
+
+        return [$secreto, $tolerancia, $ahora];
     }
 
     /**

@@ -13,7 +13,7 @@ y después de la aprobación de un revisor, y nadie la crea a mano (abajo, por q
   repositorio **Contents: Read and write** y **Metadata: Read-only** y ningún otro, instalable solo en esa cuenta, e
   instalada **solo** en `enrolamiento-php`. Es la única que puede crear etiquetas de versión (la regla de abajo).
 - **El environment `release`** del repositorio:
-  - el usuario `elasbit` como **revisor obligatorio** (sin «Prevent self-review» si es el único revisor);
+  - el mantenedor que aprueba las versiones como **revisor obligatorio** (sin «Prevent self-review» si es el único revisor);
   - **«Allow administrators to bypass configured protection rules»** desmarcada: marcada, un administrador del
     repositorio puede correr el job `tag` sin la aprobación, y la aprobación es el único paso humano antes de
     Packagist;
@@ -50,8 +50,8 @@ verlos y falla sin crear nada.
    `vX.Y.Z` todavía no exista, que el CHANGELOG tenga el título con una fecha que exista y una sección no vacía
    (`php tools/release-notes.php --verificar X.Y.Z`) y que la versión sea `ClienteEnrolamiento::VERSION`. Después
    corre en PHP 8.5 lo mismo que el job `test` de la integración continua: `composer validate --strict`, el contrato
-   en formato canónico, el catálogo con `catalog-v1`, `composer generate:check`, `composer test` con los vectores
-   `vectors-v1`, `composer lint:readme` y `composer stan`. Las notas (la sección de la versión en el CHANGELOG, sin
+   en formato canónico, el catálogo con `catalog-v1.1`, `composer generate:check`, `composer test` con los vectores
+   `vectors-v2`, `composer lint:readme` y `composer stan`. Las notas (la sección de la versión en el CHANGELOG, sin
    su título: `php tools/release-notes.php X.Y.Z`) las saca antes de instalar nada. Este job no ve ningún secreto.
 4. El job `tag` **espera la aprobación** del environment `release`: el revisor la da en la ejecución del flujo, en
    GitHub › Actions › **Review deployments**. Antes de aprobar, revise que el commit de la ejecución sea el que quiere

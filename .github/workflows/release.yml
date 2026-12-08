@@ -110,18 +110,18 @@ jobs:
             echo "$delimitador"
           } >> "$GITHUB_OUTPUT"
       # Fijados a sus etiquetas, como en la CI.
-      - name: Conformance vectors (vectors-v1)
+      - name: Conformance vectors (vectors-v2)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: enrolamiento/sdk-conformance
-          ref: vectors-v1
+          ref: vectors-v2
           path: sdk-conformance
           persist-credentials: false
-      - name: Catalog script (catalog-v1)
+      - name: Catalog script (catalog-v1.1)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: enrolamiento/sdk-conformance
-          ref: catalog-v1
+          ref: catalog-v1.1
           path: sdk-conformance-catalog
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

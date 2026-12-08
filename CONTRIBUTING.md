@@ -73,9 +73,9 @@ Las acciones van fijadas por SHA con un comentario con su versión exacta; Depen
 junto con las dependencias de Composer (`.github/dependabot.yml`). Los jobs:
 
 - `test` (Ubuntu, PHP 8.1 a 8.5): `composer update`, `composer validate --strict`, el contrato en formato canónico,
-  `composer catalog` con el script de `enrolamiento/sdk-conformance` en la etiqueta `catalog-v1` (Node 22) y
+  `composer catalog` con el script de `enrolamiento/sdk-conformance` en la etiqueta `catalog-v1.1` (Node 22) y
   `git diff --exit-code contract/catalog.json`, `composer generate:check`, `composer test` con los vectores en la
-  etiqueta `vectors-v1`, `composer lint:readme` y, solo en 8.5, `composer stan`.
+  etiqueta `vectors-v2`, `composer lint:readme` y, solo en 8.5, `composer stan`.
 - `lowest` (PHP 8.1): `composer update --prefer-lowest` y `composer test`, con los pisos de `composer.json`.
 - `smoke` (Ubuntu): el grupo `prism` del humo contra Prism 5.14.2, con Node 22.
 - `sandbox` (Ubuntu): el grupo `sandbox` del humo; corre solo en la ejecución nocturna y a mano
@@ -91,11 +91,11 @@ usa está en [RELEASING.md](RELEASING.md).
 
 Las pruebas de conformidad (`tests/Conformance/`) leen los vectores de
 [enrolamiento/sdk-conformance](https://github.com/enrolamiento/sdk-conformance) desde la carpeta `vectors` que
-indique la variable `ENROLAMIENTO_VECTORES`; la integración continua los toma fijados a la etiqueta `vectors-v1`.
+indique la variable `ENROLAMIENTO_VECTORES`; la integración continua los toma fijados a la etiqueta `vectors-v2`.
 
 ```sh
 git clone https://github.com/enrolamiento/sdk-conformance ../sdk-conformance
-git -C ../sdk-conformance checkout vectors-v1
+git -C ../sdk-conformance checkout vectors-v2
 ENROLAMIENTO_VECTORES=$PWD/../sdk-conformance/vectors composer test
 ```
 
@@ -118,7 +118,7 @@ composer generate                                                  # 3. catálog
    `scripts/pull-contract.mjs` del SDK de Node. Con `--from <archivo>` lo lee de un archivo; con `--out <archivo>`
    lo escribe en otro lado (`composer contract:pull -- --out /tmp/openapi.json`).
 2. `composer catalog` corre `scripts/catalog.mjs` de `sdk-conformance` (la carpeta de la variable
-   `ENROLAMIENTO_CONFORMANCE`, en la etiqueta `catalog-v1`) sobre el contrato y escribe `contract/catalog.json`: lo
+   `ENROLAMIENTO_CONFORMANCE`, en la etiqueta `catalog-v1.1`) sobre el contrato y escribe `contract/catalog.json`: lo
    que el generador necesita saber de cada operación, de los enums y de los esquemas, en un JSON que no depende del
    lenguaje. El formato está en la sección
    [«El catálogo»](https://github.com/enrolamiento/sdk-conformance#el-catálogo) de su README. Es el único paso que
@@ -150,4 +150,4 @@ Enrolamiento. Dónde se cumple cada una:
 | 9 | **Sandbox** | `src/ClienteEnrolamiento.php` (`URL_DEL_SANDBOX`); pruebas en `tests/ConstantesTest.php` y, contra el sandbox de verdad, el grupo `sandbox` de `tests/Humo/HumoTest.php` (job `sandbox`, cada noche). El README lo enseña en «Probar sin cuenta» y «Probar su integración». |
 | 10 | **Publicación** | `.github/workflows/release.yml` y `RELEASING.md`: la etiqueta `vX.Y.Z` la crea solo ese flujo, con una GitHub App, tras la aprobación del environment protegido `release`; una regla de etiquetas de versión impide crearlas a cualquier otro. Packagist publica cada etiqueta, y el flujo deja un borrador de GitHub Release con la sección del `CHANGELOG.md` (`tools/release-notes.php`, probado en `tests/ReleaseNotesTest.php`). `tests/package/` y el job `package` prueban lo que Composer instalaría. |
 | 11 | **Versión del contrato** | `src/ClienteEnrolamiento.php` (`VERSION`, y `User-Agent: enrolamiento-php/<VERSION>`), `src/Generated/Contrato.php` (`VERSION_DEL_CONTRATO`, generado) y `tools/generate.php` (`--check`); pruebas en `tests/ConstantesTest.php` y `tests/GeneradorTest.php`. La integración continua falla si regenerar el catálogo o el código da diff. |
-| 12 | **Conformidad** | `tests/Conformance/` (`Vectores.php` carga los archivos de `ENROLAMIENTO_VECTORES`): `webhooks.json`, `ambiente.json`, `parametros.json`, `errores.json` y `reintentos.json`, fijados a `vectors-v1` en la integración continua. |
+| 12 | **Conformidad** | `tests/Conformance/` (`Vectores.php` carga los archivos de `ENROLAMIENTO_VECTORES`): `webhooks.json`, `ambiente.json`, `parametros.json`, `errores.json` y `reintentos.json`, fijados a `vectors-v2` en la integración continua. |

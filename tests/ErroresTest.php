@@ -22,6 +22,14 @@ final class ErroresTest extends TestCase
     private const OPERACION = 'certificaciones_v1_consultar';
     private const GUIA = 'https://developers.enrolamiento.cl/docs/errores-y-reintentos/';
 
+    /** El texto fijo «HTML con mensaje» de la guía 5. */
+    private const HTML_CON_MENSAJE = 'El mensaje del error viene en HTML y no se muestra aquí; la respuesta completa '
+        . 'está en el error.';
+
+    /** El texto fijo «HTML de intermediario» de la guía 5. */
+    private const HTML_DE_INTERMEDIARIO = 'La API respondió con una página HTML y no con un error de la API; puede '
+        . 'venir de un intermediario, como un firewall o un proxy.';
+
     /**
      * @param array<string,string> $cabeceras
      */
@@ -270,6 +278,37 @@ final class ErroresTest extends TestCase
 
         self::assertSame('CAMPO_INVALIDO', $error->codigo);
         self::assertSame('<rut> es obligatorio', $error->mensaje);
+    }
+
+    public function testHtmlConCodigoOEnElMessageDaElTextoFijoHtmlConMensaje(): void
+    {
+        $errores = [
+            'código en cabecera' => self::clasificar(500, ['X-Codigo-Error' => 'UKN'], 'UKN:<html><body>x</body></html>'),
+            'código en el cuerpo' => self::clasificar(500, [], 'UKN:<!DOCTYPE html><p>x</p>'),
+            'código y subcódigo' => self::clasificar(500, [], 'CERT_ERROR:CERT_REVOCADO:<body>x</body>'),
+            'código en cabecera, cuerpo sin él' => self::clasificar(500, ['X-Codigo-Error' => 'UKN'], '<html>x</html>'),
+            'Message del framework' => self::clasificar(404, [], '{"Message":"<html><body>Not Found</body></html>"}'),
+        ];
+
+        foreach ($errores as $caso => $error) {
+            self::assertSame(self::HTML_CON_MENSAJE, $error->mensaje, $caso);
+        }
+    }
+
+    public function testHtmlSinCodigoDaElTextoFijoDeIntermediario(): void
+    {
+        $error = self::clasificar(403, [], '<html><body>Request blocked.</body></html>');
+
+        self::assertSame(self::HTML_DE_INTERMEDIARIO, $error->mensaje);
+    }
+
+    public function testUnMessageHtmlEnUn401DaElTextoDeCredenciales(): void
+    {
+        // Review Focus 5: el 401 va antes que el framework, y su texto por omisión manda.
+        $error = self::clasificar(401, [], '{"Message":"<html><body>Unauthorized</body></html>"}');
+
+        self::assertInstanceOf(ErrorDeAutenticacion::class, $error);
+        self::assertSame('La API rechazó las credenciales.', $error->mensaje);
     }
 
     public function testHtmlConCodigoUsaUnTextoNeutro(): void

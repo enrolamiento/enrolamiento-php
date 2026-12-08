@@ -118,8 +118,8 @@ includes:
 Cada método devuelve el JSON de la respuesta 200 como arreglo asociativo, con los nombres del contrato
 (`$certificacion['Estado']`, `$cafs['Cafs']`), o un texto, un entero o un booleano cuando la operación responde eso
 (`caf->descargar` y `caf->reobtener` devuelven el XML del CAF en base64: decodifíquelo con `base64_decode`;
-`certificados->validar`, `true`). Devuelve `null` si la respuesta 2xx
-llegó vacía.
+`certificados->validar`, `true`). Devuelve `null` si la respuesta 2xx no trae datos: vacía, o con solo un BOM
+al comienzo y blanco de JSON (espacio, tabulación, salto de línea o retorno de carro).
 
 **Lea cada campo con `??`**, por ejemplo `$estadisticas['Total'] ?? 0`. Hoy el contrato no marca como obligatorio
 ningún campo de las respuestas: la forma del PHPDoc los declara todos opcionales y PHPStan reporta un acceso directo
@@ -171,7 +171,7 @@ foreach ($cafs['Cafs'] ?? [] as $caf) {
 ## Errores
 
 Lo que lanza el SDK hereda de `EnrolamientoError`, que extiende `\RuntimeException`. Cuando la API respondió con un
-status que no es 2xx, o con un 2xx que el SDK no puede leer, el error hereda además de `ErrorDeApi`, con `status`,
+status que no es 2xx, o con un 2xx con algo que no es JSON, el error hereda además de `ErrorDeApi`, con `status`,
 `codigo`, `subcodigo`, `mensaje`, `reintentable`, `operacion`, `cabeceras`, `cuerpo` y `urlDeAyuda`, la dirección
 donde la guía explica ese `codigo`. Son propiedades públicas de solo lectura.
 
@@ -182,7 +182,7 @@ donde la guía explica ese `codigo`. Son propiedades públicas de solo lectura.
 | `ErrorDeLimite` | HTTP 409 sin `X-Codigo-Error`: se excedió el límite de pedidos. El pedido no se ejecutó. |
 | `ErrorDeTiempoAgotado` | HTTP 504 sin `X-Codigo-Error`: la capa de entrada cortó a los 60 segundos. El pedido puede seguir en curso. |
 | `ErrorDeFramework` | Cuerpo JSON con `Message`: ruta, verbo o parámetro inválido, o una excepción no controlada. |
-| `ErrorDeApi` | Un 2xx cuyo cuerpo no es el JSON de la operación (por ejemplo, una página HTML de un intermediario). La operación pudo realizarse: verifique su resultado antes de repetirla. |
+| `ErrorDeApi` | La API respondió 2xx con algo que no es JSON (por ejemplo, la página HTML del SII). La operación pudo realizarse: verifique su resultado antes de repetirla. El SDK no la reintenta. Un 2xx sin datos (vacío, o con solo un BOM y blanco de JSON) no es error: el método devuelve `null`. |
 | `ErrorDeConexion` | No llegó respuesta: la conexión falló o venció `timeoutMs` (`tiempoAgotado` es `true`). También si curl no pudo verificar el certificado TLS de la API: el mensaje dice cómo configurar los certificados de CA (ver [Compatibilidad](#compatibilidad)). |
 | `ErrorDeConfiguracion` | El SDK no pudo armar el pedido y no llamó a la API: faltan credenciales o un parámetro requerido, falta `ambiente` o no es el entero 0 ni 1, una clave que la operación no recibe, una opción fuera de rango, un texto que no está en UTF-8. También si falta el secreto de los webhooks. |
 | `ErrorDeFirma` | Un webhook no pasó la verificación. |
@@ -268,8 +268,8 @@ puede cortarla antes:
 Corra las operaciones de CAF desde una cola (Laravel Queues, Symfony Messenger) o un cron, no dentro del request de
 una página. Y si un `caf->descargar()` quedó en duda, **no lo repita**: el SII pudo timbrar el CAF. Queda en duda si
 se cortó sin respuesta (`ErrorDeConexion`), si la capa de entrada respondió 504 sin código (`ErrorDeTiempoAgotado`),
-si llegó un 2xx que el SDK no puede leer (un `ErrorDeApi` con `status` menor que 300, como una página HTML del SII)
-o si llegó un 2xx vacío. Entonces:
+si la API respondió 2xx con algo que no es JSON (un `ErrorDeApi` con `status` menor que 300; por ejemplo, la página
+HTML del SII) o si llegó un 2xx vacío. Entonces:
 
 1. Anote una revisión pendiente, con la hora y el `FolioInicial` de su último CAF (0 si no tenía ninguno). Guárdela
    por RUT, tipo de documento y `ambiente`: `caf->reobtener` responde por esos tres.
@@ -300,6 +300,8 @@ function revisionPendiente(array $clave): ?array { sinImplementar(__FUNCTION__);
 function marcarRevisionPendiente(array $clave, int $ultimoFolio, int $desde): void { sinImplementar(__FUNCTION__); }
 function borrarRevisionPendiente(array $clave): void { sinImplementar(__FUNCTION__); }
 function ultimoFolioInicial(array $clave): int { sinImplementar(__FUNCTION__); }
+// guardarCaf() debe ser idempotente, con clave única por RUT, tipo, ambiente y FolioInicial: la revisión puede
+// recibir otra vez un CAF que ya guardó.
 function guardarCaf(array $clave, string $caf): void { sinImplementar(__FUNCTION__); }
 
 /** El FolioInicial de un CAF en base64, como lo devuelve la API: 0 si está vacío, null si no se puede leer. */
@@ -351,10 +353,10 @@ function descargarCaf(ClienteEnrolamiento $enrolamiento, array $pedido, int $can
         if (get_class($error) !== ErrorDeApi::class || $error->status >= 300) {
             throw $error; // Un rechazo: decida por $error->codigo.
         }
-        $caf = null; // Un 2xx ilegible: también en duda.
+        $caf = null; // La API respondió 2xx con algo que no es JSON: también en duda.
     }
-    // En duda, o un 2xx vacío: no lo repita; la próxima corrida revisa. (Con el RUT de prueba 1-9, descargar responde
-    // vacío siempre, así que cada corrida alterna entre anotar la revisión y resolverla.)
+    // En duda, o un 2xx vacío: no lo repita; la próxima corrida revisa. (Con el RUT 1-9 o un RUT de prueba suyo,
+    // descargar responde vacío siempre, así que cada corrida alterna entre anotar la revisión y resolverla.)
     if ($caf === null || $caf === '') {
         marcarRevisionPendiente($clave, ultimoFolioInicial($clave), time());
 
@@ -407,7 +409,7 @@ try {
     // Lee el secreto de ENROLAMIENTO_WEBHOOK_SECRETO.
     $evento = Webhooks::verificar($cuerpo, $cabeceras);
 } catch (ErrorDeFirma $error) {
-    http_response_code(400);
+    http_response_code(401);
     exit;
 }
 
@@ -439,7 +441,7 @@ Route::post('/webhooks/enrolamiento', function (Request $request) {
             'secreto' => config('services.enrolamiento.webhook_secreto'),
         ]);
     } catch (ErrorDeFirma $error) {
-        return response('', 400);
+        return response('', 401);
     }
 
     // Deduplique por $evento['id'] y procese el aviso en una cola, para responder rápido.
@@ -500,7 +502,7 @@ final class WebhookController
         try {
             $evento = Webhooks::verificar($request->getContent(), $request->headers->all());
         } catch (ErrorDeFirma $error) {
-            return new Response('', Response::HTTP_BAD_REQUEST);
+            return new Response('', Response::HTTP_UNAUTHORIZED);
         }
 
         // Deduplique por $evento['id'] y procese el aviso con Messenger, para responder rápido.

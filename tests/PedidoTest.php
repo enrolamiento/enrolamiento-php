@@ -261,7 +261,7 @@ final class PedidoTest extends TestCase
         $cliente->llamar('caf_v1_listar', self::LISTAR);
 
         $sinCuerpo = $transporte->cabecerasDe(0);
-        self::assertSame('enrolamiento-php/0.1.0', $sinCuerpo['user-agent']);
+        self::assertSame('enrolamiento-php/0.1.1', $sinCuerpo['user-agent']);
         self::assertSame('application/json', $sinCuerpo['accept']);
         self::assertArrayNotHasKey('content-type', $sinCuerpo);
         self::assertNull($transporte->pedidos[0]['cuerpo']);
@@ -447,6 +447,23 @@ final class PedidoTest extends TestCase
 
         self::assertSame(
             '{"rut":"11111111-1","referencia_externa":null,"url_retorno":"https://ejemplo.cl/volver?a=ñ"}',
+            $transporte->pedidos[0]['cuerpo'],
+        );
+    }
+
+    public function testUnDecimalSinParteFraccionariaConservaElPuntoCero(): void
+    {
+        // JSON_PRESERVE_ZERO_FRACTION: 1.0 viaja como 1.0, no como 1. El contrato 1.19.0 no tiene campos de número
+        // decimal; se usan campos de texto porque el SDK pasa el valor del cuerpo tal como llega, sin validar su tipo.
+        $transporte = TransporteFalso::ok();
+        ClienteEnrolamiento::paraPruebas(self::CREDENCIALES, $transporte)->llamar('portabilidad_v1_sesiones', [
+            'rut' => '11111111-1',
+            'referencia_externa' => 1.0,
+            'url_retorno' => 2.5,
+        ]);
+
+        self::assertSame(
+            '{"rut":"11111111-1","referencia_externa":1.0,"url_retorno":2.5}',
             $transporte->pedidos[0]['cuerpo'],
         );
     }

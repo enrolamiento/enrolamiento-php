@@ -37,18 +37,18 @@ jobs:
           coverage: none
           tools: composer:v2
       # Fijados a sus etiquetas, nunca a main; subir de etiqueta es un cambio del SDK.
-      - name: Conformance vectors (vectors-v1)
+      - name: Conformance vectors (vectors-v2)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: enrolamiento/sdk-conformance
-          ref: vectors-v1
+          ref: vectors-v2
           path: sdk-conformance
           persist-credentials: false
-      - name: Catalog script (catalog-v1)
+      - name: Catalog script (catalog-v1.1)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: enrolamiento/sdk-conformance
-          ref: catalog-v1
+          ref: catalog-v1.1
           path: sdk-conformance-catalog
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -92,11 +92,11 @@ jobs:
           extensions: curl, json
           coverage: none
           tools: composer:v2
-      - name: Conformance vectors (vectors-v1)
+      - name: Conformance vectors (vectors-v2)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: enrolamiento/sdk-conformance
-          ref: vectors-v1
+          ref: vectors-v2
           path: sdk-conformance
           persist-credentials: false
       # Lo más viejo que composer.json admite: psr/http-message 1.1, PHPUnit 10.5 y los pisos de las demás.
@@ -235,11 +235,11 @@ jobs:
           extensions: curl, json
           coverage: none
           tools: composer:v2
-      - name: Conformance vectors (vectors-v1)
+      - name: Conformance vectors (vectors-v2)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: enrolamiento/sdk-conformance
-          ref: vectors-v1
+          ref: vectors-v2
           path: sdk-conformance
           persist-credentials: false
       - name: Install dependencies

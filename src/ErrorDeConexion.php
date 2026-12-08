@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Enrolamiento;
 
 /**
- * No llegó respuesta de la API: falló la red, venció `timeoutMs` (`tiempoAgotado` verdadero) o se canceló el pedido
- * (`tiempoAgotado` falso).
+ * No llegó respuesta de la API: falló la red (`tiempoAgotado` falso) o venció `timeoutMs` (`tiempoAgotado`
+ * verdadero).
  */
 class ErrorDeConexion extends EnrolamientoError
 {
@@ -21,6 +21,9 @@ class ErrorDeConexion extends EnrolamientoError
      *                             parámetro. Si es `null`, se usa el texto por omisión según `$tiempoAgotado`.
      * @param \Throwable|null $anterior La excepción que causó la falla. Pásela solo si su mensaje no trae la URL ni
      *                                  credenciales: se imprime con la traza de este error.
+     *
+     * @internal Lo crea el SDK. La firma del constructor no es parte de la API pública y puede cambiar sin aviso:
+     *     no lo instancie ni lo extienda.
      */
     public function __construct(
         ?string $operacion,

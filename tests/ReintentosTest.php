@@ -34,6 +34,12 @@ final class ReintentosTest extends TestCase
     ];
     private const APIKEY_SEMBRADA = 'APIKEY-SEMBRADA-123';
 
+    /** El texto fijo «2xx no JSON» de la guía 5 (`GUIDELINES.md` de `sdk-conformance`). */
+    private const MENSAJE_2XX_NO_JSON = 'La API respondió con éxito (status 2xx), pero con un cuerpo que no es JSON. '
+        . 'La operación pudo realizarse: verifique su resultado antes de repetirla, porque repetirla podría hacerla '
+        . 'dos veces (por ejemplo, timbrar folios otra vez). El SDK no la reintenta. La respuesta completa está en el '
+        . 'error.';
+
     /** @var list<int> */
     private array $esperas = [];
 
@@ -57,9 +63,131 @@ final class ReintentosTest extends TestCase
         self::assertStringNotContainsStringIgnoringCase('<html', $error->getMessage());
         self::assertStringNotContainsString('DTE-OFGA', $error->getMessage());
         self::assertStringNotContainsString('intermediario', $error->getMessage());
-        self::assertStringContainsString('200', $error->mensaje);
-        self::assertStringContainsString('`cuerpo`', $error->mensaje);
+        self::assertSame(self::MENSAJE_2XX_NO_JSON, $error->mensaje);
+        self::assertNull($error->subcodigo);
+        self::assertNull($error->reintentable);
         self::assertCount(1, $transporte->pedidos);
+    }
+
+    public function testUn200HtmlEnCafDescargarHaceUnSoloPedidoConLosReintentosPorOmision(): void
+    {
+        // Review Focus 1: descargar pudo timbrar folios; repetirlo los timbraría otra vez.
+        $html = '<html><body>Aviso</body></html>';
+        $transporte = new TransporteFalso(
+            new RespuestaCruda(200, ['Content-Type' => 'text/html'], $html),
+            new RespuestaCruda(200, ['Content-Type' => 'application/json'], '"<AUTORIZACION/>"'),
+        );
+
+        $error = $this->capturar(fn () => $this->cliente($transporte)->caf->descargar(self::DESCARGAR));
+
+        self::assertSame(ErrorDeApi::class, $error::class);
+        self::assertInstanceOf(ErrorDeApi::class, $error);
+        self::assertSame(self::MENSAJE_2XX_NO_JSON, $error->mensaje);
+        self::assertCount(1, $transporte->pedidos);
+        self::assertSame([], $this->esperas);
+    }
+
+    public function testUn200HtmlConCodigoYReintentableNoSeClasificaNiSeReintenta(): void
+    {
+        $transporte = new TransporteFalso(new RespuestaCruda(
+            200,
+            ['Content-Type' => 'text/html', 'X-Codigo-Error' => 'SII_ERROR_CXN', 'X-Reintentable' => 'si'],
+            '<html><body>Aviso</body></html>',
+        ));
+
+        $error = $this->capturar(fn () => $this->cliente($transporte)->llamarJson('certificaciones_v1_stats'));
+
+        self::assertSame(ErrorDeApi::class, $error::class);
+        self::assertInstanceOf(ErrorDeApi::class, $error);
+        self::assertNull($error->codigo);
+        self::assertNull($error->reintentable);
+        self::assertCount(1, $transporte->pedidos);
+    }
+
+    /**
+     * @return array<string, array{string, mixed}>
+     */
+    public static function escalaresJson(): array
+    {
+        return [
+            'texto' => ['"texto"', 'texto'],
+            'true' => ['true', true],
+            'entero' => ['42', 42],
+            'null' => ['null', null],
+            'con blanco de JSON alrededor' => [" \t\r\n42\n", 42],
+            'con un BOM al comienzo' => ["\xEF\xBB\xBF{\"a\":1}", ['a' => 1]],
+        ];
+    }
+
+    #[DataProvider('escalaresJson')]
+    public function testUnValorJsonCompletoEsExito(string $cuerpo, mixed $esperado): void
+    {
+        // Review Focus 2: hay operaciones que responden un texto, un booleano o un entero.
+        $transporte = TransporteFalso::ok($cuerpo);
+
+        self::assertSame($esperado, $this->cliente($transporte)->llamarJson('certificaciones_v1_stats'));
+        self::assertCount(1, $transporte->pedidos);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function cuerposSinDatos(): array
+    {
+        return [
+            'vacío' => [''],
+            'solo blancos de JSON' => [" \t\r\n"],
+            'solo un BOM' => ["\xEF\xBB\xBF"],
+            'un BOM y blancos' => ["\xEF\xBB\xBF  \n"],
+        ];
+    }
+
+    #[DataProvider('cuerposSinDatos')]
+    public function testUn2xxSinDatosEsNullYUnSoloPedido(string $cuerpo): void
+    {
+        // Review Focus 3.
+        $transporte = TransporteFalso::ok($cuerpo);
+
+        self::assertNull($this->cliente($transporte)->llamarJson('certificaciones_v1_stats'));
+        self::assertCount(1, $transporte->pedidos);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function cuerposQueNoSonJson(): array
+    {
+        return [
+            'U+00A0 antes de {}' => ["\xC2\xA0{}"],
+            'NUL antes de {}' => ["\0{}"],
+            'U+2003 antes de {}' => ["\u{2003}{}"],
+            'dos BOM' => ["\xEF\xBB\xBF\xEF\xBB\xBF{}"],
+            'solo U+00A0' => ["\xC2\xA0"],
+            'un JSON cortado' => ['{"rut":"11111111-1","estado":'],
+        ];
+    }
+
+    #[DataProvider('cuerposQueNoSonJson')]
+    public function testUnCuerpoQueNoEsJsonEsErrorDeApiConElCuerpoSinRecortar(string $cuerpo): void
+    {
+        $transporte = TransporteFalso::ok($cuerpo);
+
+        $error = $this->capturar(fn () => $this->cliente($transporte)->llamarJson('certificaciones_v1_stats'));
+
+        self::assertSame(ErrorDeApi::class, $error::class);
+        self::assertInstanceOf(ErrorDeApi::class, $error);
+        self::assertSame(self::MENSAJE_2XX_NO_JSON, $error->mensaje);
+        self::assertSame($cuerpo, $error->cuerpo);
+    }
+
+    public function testUnByteQueNoEsUtf8EnUn2xxSeLeeComoU0xFFFD(): void
+    {
+        $transporte = TransporteFalso::ok("{\"comuna\":\"Pe\xF1alol\xE9n\"}");
+
+        self::assertSame(
+            ['comuna' => "Pe\u{FFFD}alol\u{FFFD}n"],
+            $this->cliente($transporte)->llamarJson('certificaciones_v1_stats'),
+        );
     }
 
     public function testUn200ConTextoQueNoEsJsonTambienEsErrorDeApi(): void

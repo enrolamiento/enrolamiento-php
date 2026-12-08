@@ -4,7 +4,42 @@ Todos los cambios relevantes de este paquete se anotan aquí. El formato sigue
 [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones siguen
 [Versionado Semántico](https://semver.org/lang/es/).
 
-## Sin publicar
+## 0.1.1 - 2026-12-08
+
+Pasa los vectores de conformidad `vectors-v2` y usa el catálogo de `catalog-v1.1`: las reglas de errores son las de
+la guía común de los SDK, las mismas del SDK de Node 0.7.0.
+
+### Cambiado
+
+- El mensaje de un error cuyo texto viene en HTML y que escribió la API (con código, o en el `Message` del framework)
+  es ahora «El mensaje del error viene en HTML y no se muestra aquí; la respuesta completa está en el error.», el
+  mismo texto en todos los SDK.
+- El mensaje de un 2xx cuyo cuerpo no es JSON es ahora el texto común de todos los SDK, que explica que la operación
+  pudo realizarse y que el SDK no la reintenta. Sigue siendo un `ErrorDeApi` de la clase base, con el cuerpo
+  completo en `cuerpo`.
+- Un 2xx con solo blancos de JSON, con solo un BOM o con un BOM y blancos es «sin datos»: el método devuelve `null`
+  en vez de lanzar `ErrorDeApi`. Un BOM al comienzo de un JSON se ignora, y un byte que no es UTF-8 en un 2xx se lee
+  como U+FFFD en vez de lanzar.
+- Los constructores de `ErrorDeApi`, `ErrorDeConexion` y `ErrorDeLimite` quedan marcados `@internal`: los crea el
+  SDK, y su firma puede cambiar.
+
+### Corregido
+
+- `dump()` y `dd()` de Symfony VarDumper (y de Laravel) mostraban la `apikey`, el `usuario`, una `urlBase` propia y
+  los valores de `cabeceras`: leían las variables de la closure donde el cliente los guardaba. Ahora no los
+  encuentran. Si usó `dump()` o `dd()` con un cliente en un registro o una página que otros pueden ver, cambie la
+  APIKey en **Mi cuenta › API**.
+- Una `urlBase` propia ya no aparece en la traza de un `ErrorDeConfiguracion` de parámetros con
+  `zend.exception_ignore_args=0` (PHP 8.2 o posterior).
+- `var_export($cliente)` y `(array) $cliente` ya no muestran una `urlBase` propia ni los valores de `cabeceras`: una
+  cabecera de proxy puede llevar un token. Los nombres de las cabeceras sí se ven.
+- `Webhooks::verificar()` revisa las claves de las opciones antes de buscar el secreto: con la errata `secret`, el
+  error nombra la clave en vez de decir que falta el secreto. Su `@param` nombra las claves de `$opciones` y sigue
+  aceptando un `array<string,mixed>`.
+- La documentación de `ErrorDeConexion` ya no habla de cancelar un pedido: PHP no tiene cancelación.
+- README: la causa de un `ErrorDeApi` en un 2xx dice lo mismo en todas partes; los ejemplos de webhooks responden
+  401 a una firma inválida, como los de Node y .NET; el ejemplo de CAF nombra también los RUT de prueba del cliente
+  y pide que `guardarCaf()` sea idempotente.
 
 ## 0.1.0 - 2026-12-05
 

@@ -11,7 +11,7 @@ final class ConstantesTest extends TestCase
 {
     public function testLaVersionDelSdkEsLaQueSePublica(): void
     {
-        self::assertSame('0.1.0', ClienteEnrolamiento::VERSION);
+        self::assertSame('0.1.1', ClienteEnrolamiento::VERSION);
     }
 
     public function testLaUrlDelSandboxEsLaPublica(): void

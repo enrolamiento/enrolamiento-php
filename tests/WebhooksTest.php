@@ -151,6 +151,19 @@ final class WebhooksTest extends TestCase
         Webhooks::verificar(self::cuerpo(), ['X-Enrolamiento-Fecha' => self::FECHA], ['ahora' => self::AHORA]);
     }
 
+    public function testUnaClaveMalEscritaSeNombraAntesQueElSecretoQueFalta(): void
+    {
+        // M6: con `secret` en vez de `secreto`, y sin la variable, el error nombra la clave, no el secreto.
+        try {
+            Webhooks::verificar(self::cuerpo(), self::formasDeCabeceras()['getallheaders()'][0], ['secret' => 'x']);
+        } catch (ErrorDeConfiguracion $e) {
+            self::assertStringContainsString('«secret»', $e->getMessage());
+            self::assertStringNotContainsString(self::VARIABLE, $e->getMessage());
+            return;
+        }
+        self::fail('No lanzó ErrorDeConfiguracion.');
+    }
+
     public function testElSecretoSeExigePrimeroAunqueFaltenLasCabeceras(): void
     {
         $this->expectException(ErrorDeConfiguracion::class);
