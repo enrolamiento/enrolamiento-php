@@ -76,10 +76,12 @@ un ejemplo nuevo antes de agregarlo.
 Las acciones van fijadas por SHA con un comentario con su versión exacta; Dependabot actualiza los dos cada semana,
 junto con las dependencias de Composer (`.github/dependabot.yml`). Los jobs:
 
-- `test` (Ubuntu, PHP 8.1 a 8.5): `composer update`, `composer validate --strict`, el contrato en formato canónico,
-  `composer catalog` con el script de `enrolamiento/sdk-conformance` en la etiqueta `catalog-v1.1` (Node 22) y
-  `git diff --exit-code contract/catalog.json`, `composer generate:check`, `composer test` con los vectores fijados
-  (abajo, «Los vectores de conformidad»), `composer lint:readme` y, solo en 8.5, `composer stan`.
+- `test` (Ubuntu, PHP 8.1 a 8.5; en GitHub, «PHP X.Y / Verify»): llama a `.github/workflows/verify.yml`, el mismo
+  flujo que corre `release.yml` antes de etiquetar, así que la lista de pasos está una sola vez. `composer update`,
+  `composer validate --strict`, el contrato en formato canónico, `composer catalog` con el script de
+  `enrolamiento/sdk-conformance` en la etiqueta `catalog-v1.1` (Node 22) y `git diff --exit-code contract/catalog.json`,
+  `composer generate:check`, `composer test` con los vectores fijados (abajo, «Los vectores de conformidad»),
+  `composer lint:readme` y, solo en 8.5, `composer stan`.
 - `lowest` (PHP 8.1): `composer update --prefer-lowest` y `composer test`, con los pisos de `composer.json`.
 - `no-mbstring` (PHP 8.1 y 8.5, sin `ext-mbstring`): el SDK no la exige, pero PHPUnit sí y no arranca sin ella.
   Comprueba que no esté cargada (ni un polyfill), instala con `--ignore-platform-req=ext-mbstring` y corre
