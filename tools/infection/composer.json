@@ -1,0 +1,18 @@
+{
+    "name": "enrolamiento/enrolamiento-infection",
+    "description": "Infection para el mutation testing del SDK (CONTRIBUTING.md, «Mutation testing»). No es parte del paquete.",
+    "license": "MIT",
+    "type": "project",
+    "require": {
+        "infection/infection": "0.35.15"
+    },
+    "config": {
+        "platform": {
+            "php": "8.3.0"
+        },
+        "sort-packages": true,
+        "allow-plugins": {
+            "infection/extension-installer": false
+        }
+    }
+}

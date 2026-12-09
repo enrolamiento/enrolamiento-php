@@ -5,3 +5,4 @@
 /contract/*.tmp
 /tests/package/vendor/
 /tests/package/composer.lock
+/tools/infection/vendor/

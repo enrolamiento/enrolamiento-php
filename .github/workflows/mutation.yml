@@ -1,0 +1,112 @@
+name: Mutation testing
+
+# Infection sobre el decodificador de UTF-8 (src/Interno/Utf8.php) y el escáner de JSON (src/Interno/Json.php), con
+# el umbral de infection.json5.dist (MSI 90 %). Corre en los pull requests que tocan esos archivos, sus pruebas, la
+# configuración de Infection o este workflow; a mano desde Actions, con otro umbral si hace falta. Cómo correrlo en
+# local: CONTRIBUTING.md («Mutation testing»).
+on:
+  pull_request:
+    paths:
+      - src/Interno/Utf8.php
+      - src/Interno/Json.php
+      - tests/Utf8Test.php
+      - tests/JsonTest.php
+      - tests/UnicodeMalFormadoTest.php
+      - tests/ErroresTest.php
+      - tests/PedidoTest.php
+      - tests/ReintentosTest.php
+      - tests/EnumsTest.php
+      - tests/Falsos/**
+      - tests/Conformance/Utf8CorpusVectoresTest.php
+      - tests/Conformance/Vectores.php
+      - phpunit.xml.dist
+      - infection.json5.dist
+      - tools/infection/**
+      - .github/workflows/mutation.yml
+  workflow_dispatch:
+    inputs:
+      umbral:
+        description: 'MSI mínimo (entero de 0 a 100); reemplaza minMsi y minCoveredMsi de infection.json5.dist'
+        required: false
+        default: '90'
+
+permissions:
+  contents: read
+
+env:
+  COMPOSER_NO_INTERACTION: '1'
+
+jobs:
+  infection:
+    name: Infection (Utf8, Json)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          extensions: curl, json
+          coverage: pcov
+          tools: composer:v2
+      # El corpus de UTF-8 está en la suite conformance: sin los vectores, esas pruebas fallan.
+      - name: Conformance vectors (vectors-v3)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: enrolamiento/sdk-conformance
+          ref: vectors-v3
+          path: sdk-conformance
+          persist-credentials: false
+      - name: Install dependencies
+        run: composer update --no-progress --prefer-dist
+      # Con su propio composer.lock: la versión de Infection y de sus dependencias es fija.
+      - name: Install Infection (tools/infection)
+        run: composer install --no-progress --prefer-dist --working-dir=tools/infection
+      # En un pull request, el umbral es el de infection.json5.dist (minMsi y minCoveredMsi). A mano, el del input,
+      # validado como entero, reemplaza los dos.
+      - name: Minimum MSI
+        id: umbral
+        env:
+          EVENTO: ${{ github.event_name }}
+          UMBRAL: ${{ inputs.umbral }}
+        run: |
+          if [ "$EVENTO" != workflow_dispatch ]; then
+            echo 'opcion=' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! printf '%s' "$UMBRAL" | grep -Eqx '[0-9]{1,3}' || [ "$UMBRAL" -gt 100 ]; then
+            echo "::error::umbral debe ser un entero de 0 a 100."
+            exit 1
+          fi
+          echo "opcion=--min-msi=$UMBRAL --min-covered-msi=$UMBRAL" >> "$GITHUB_OUTPUT"
+      - name: Infection
+        run: |
+          # Sin comillas: vacía, la opción no se pasa.
+          # shellcheck disable=SC2086
+          tools/infection/vendor/bin/infection --threads=max --no-progress --show-mutations=0 $OPCION
+        env:
+          OPCION: ${{ steps.umbral.outputs.opcion }}
+          ENROLAMIENTO_VECTORES: ${{ github.workspace }}/sdk-conformance/vectors
+      # También cuando Infection corta por el umbral: el MSI es lo que hay que mirar.
+      - name: MSI in the job summary
+        if: always() && hashFiles('.infection/summary.json') != ''
+        run: |
+          jq -r '.stats | "## Mutation testing (Utf8, Json)",
+            "",
+            "**MSI: \(.msi) %** (covered code MSI: \(.coveredCodeMsi) %, mutation code coverage: \(.mutationCodeCoverage) %)",
+            "",
+            "| Mutants | Killed | Timed out | Escaped | Not covered | Errored |",
+            "|---:|---:|---:|---:|---:|---:|",
+            "| \(.totalMutantsCount) | \(.killedCount) | \(.timeOutCount) | \(.escapedCount) | \(.notCoveredCount) | \(.errorCount) |"' \
+            .infection/summary.json >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo
+            echo '<details><summary>Escaped mutants</summary>'
+            echo
+            echo '```diff'
+            sed -n '/^Escaped mutants:/,/^Timed Out mutants:/p' .infection/infection.log | sed '$d'
+            echo '```'
+            echo '</details>'
+          } >> "$GITHUB_STEP_SUMMARY"

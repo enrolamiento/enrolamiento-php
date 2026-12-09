@@ -1,15 +1,20 @@
 {
     // Mutation testing del decodificador de UTF-8 (Utf8::reparar) y del escáner de JSON (Json), con umbral del 90 %.
-    // Se corre a mano, con --filter de cada archivo; cómo, en CONTRIBUTING.md («Mutation testing»). Las pruebas de
-    // rendimiento no matan mutantes y tardan: se excluyen.
-    "$schema": "https://raw.githubusercontent.com/infection/infection/0.31.9/resources/schema.json",
+    // Muta solo esos dos archivos de src/Interno: la expresión de «excludes» deja fuera todos los demás. Corre en la
+    // integración continua (.github/workflows/mutation.yml) cuando un pull request los toca, o toca sus pruebas.
+    // Infection se instala desde tools/infection/, con versión fija. Cómo correrlo a mano: CONTRIBUTING.md
+    // («Mutation testing»).
+    // Las pruebas de rendimiento no matan mutantes y tardan: se excluyen.
+    "$schema": "https://raw.githubusercontent.com/infection/infection/0.35.15/resources/schema.json",
     "source": {
-        "directories": ["src/Interno"]
+        "directories": ["src/Interno"],
+        "excludes": ["{^(?!(Utf8|Json)\\.php$)}"]
     },
     "timeout": 30,
     "logs": {
         "text": ".infection/infection.log",
-        "summary": ".infection/summary.log"
+        "summary": ".infection/summary.log",
+        "summaryJson": ".infection/summary.json"
     },
     "tmpDir": ".infection/tmp",
     "minMsi": 90,
