@@ -4,7 +4,19 @@ Todos los cambios relevantes de este paquete se anotan aquí. El formato sigue
 [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones siguen
 [Versionado Semántico](https://semver.org/lang/es/).
 
-## Sin publicar
+## 0.2.0 - 2026-12-09
+
+Lee como U+FFFD un escape de surrogate sin pareja en el JSON de una respuesta, como los demás SDK de Enrolamiento.
+
+### Cambiado
+
+- Un escape `\uD800`–`\uDFFF` sin pareja (`"\ud800"`) en un texto o una clave del JSON de una respuesta 2xx se lee
+  como U+FFFD (�), y el método devuelve los datos. Antes era un `ErrorDeApi` con el mensaje de un 2xx que no es JSON.
+  Un par alto y bajo (`"\uD83D\uDE00"`) sigue siendo su carácter, y `"\\ud800"` (la barra escapada) sigue siendo el
+  texto `\ud800`. Si dos claves quedan iguales, gana la última, como con una clave repetida.
+- Lo mismo en el `Message` de un error del framework: un cuerpo JSON con un surrogate sin pareja, en el `Message` o en
+  otro campo, es ahora un `ErrorDeFramework` cuyo `mensaje` trae un U+FFFD, y no un `ErrorDeNegocio` con el cuerpo
+  entero como mensaje.
 
 ## 0.1.2 - 2026-12-09
 

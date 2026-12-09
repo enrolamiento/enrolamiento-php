@@ -121,7 +121,8 @@ Cada método devuelve el JSON de la respuesta 200 como arreglo asociativo, con l
 `certificados->validar`, `true`). Devuelve `null` si la respuesta 2xx no trae datos: vacía, o con solo un BOM
 al comienzo y blanco de JSON (espacio, tabulación, salto de línea o retorno de carro). El cuerpo se lee siempre como
 UTF-8, diga lo que diga el `charset` de `Content-Type`: cada secuencia de bytes que no es UTF-8 válido se lee como un
-U+FFFD (�), como en el SDK de Node.
+U+FFFD (�), como en el SDK de Node. Un escape `\uD800`–`\uDFFF` sin pareja en un texto o una clave del JSON también se
+lee como U+FFFD, y la respuesta es éxito; un par (`\uD83D\uDE00`) es su carácter.
 
 **Lea cada campo con `??`**, por ejemplo `$estadisticas['Total'] ?? 0`. Hoy el contrato no marca como obligatorio
 ningún campo de las respuestas: la forma del PHPDoc los declara todos opcionales y PHPStan reporta un acceso directo

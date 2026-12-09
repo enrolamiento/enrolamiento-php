@@ -51,7 +51,8 @@ verlos y falla sin crear nada.
    (`php tools/release-notes.php --verificar X.Y.Z`) y que la versión sea `ClienteEnrolamiento::VERSION`. Después
    corre en PHP 8.5 lo mismo que el job `test` de la integración continua: `composer validate --strict`, el contrato
    en formato canónico, el catálogo con `catalog-v1.1`, `composer generate:check`, `composer test` con los vectores
-   `vectors-v2`, `composer lint:readme` y `composer stan`. Las notas (la sección de la versión en el CHANGELOG, sin
+   fijados en el flujo (provisoriamente, el commit `a34c49a` de `sdk-conformance`; después, `vectors-v3`),
+   `composer lint:readme` y `composer stan`. Las notas (la sección de la versión en el CHANGELOG, sin
    su título: `php tools/release-notes.php X.Y.Z`) las saca antes de instalar nada. Este job no ve ningún secreto.
 4. El job `tag` **espera la aprobación** del environment `release`: el revisor la da en la ejecución del flujo, en
    GitHub › Actions › **Review deployments**. Antes de aprobar, revise que el commit de la ejecución sea el que quiere

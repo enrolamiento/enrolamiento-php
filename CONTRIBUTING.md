@@ -16,9 +16,11 @@ composer validate --strict  # composer.json
 `tests/package/`), `conformance` (los vectores de `sdk-conformance`) y `humo` (contra un servidor de verdad, abajo).
 Sin `--testsuite`, PHPUnit corre `unit` y `conformance` (`defaultTestSuite`). Para correr una sola:
 `composer test -- --testsuite unit`. Una advertencia o una prueba riesgosa hacen fallar la corrida (`failOnWarning`,
-`failOnRisky`). Las pruebas de rendimiento de la lectura de UTF-8 (`tests/Utf8RendimientoTest.php`, grupo
-`rendimiento`, unos 30 segundos) corren siempre en la integración continua; en local, las salta
-`composer test -- --exclude-group rendimiento`.
+`failOnRisky`). Las pruebas de rendimiento de la lectura de UTF-8 y de JSON (`tests/Utf8RendimientoTest.php` y
+`tests/JsonRendimientoTest.php`, grupo `rendimiento`, entre uno y dos minutos) corren siempre en la integración
+continua; en local, las salta `composer test -- --exclude-group rendimiento`. `tests/SinMbstringTest.php`, de la suite
+`unit`, también lee el corpus de los vectores: necesita `ENROLAMIENTO_VECTORES` (abajo, «Los vectores de
+conformidad»).
 
 La integración continua corre las pruebas en PHP 8.1, 8.2, 8.3, 8.4 y 8.5, en Linux, y en 8.1 y 8.5 en Windows;
 localmente basta la versión que tenga. Solo use sintaxis y funciones de PHP 8.1 en `src/`, `tools/` y `tests/`.
@@ -76,13 +78,13 @@ junto con las dependencias de Composer (`.github/dependabot.yml`). Los jobs:
 
 - `test` (Ubuntu, PHP 8.1 a 8.5): `composer update`, `composer validate --strict`, el contrato en formato canónico,
   `composer catalog` con el script de `enrolamiento/sdk-conformance` en la etiqueta `catalog-v1.1` (Node 22) y
-  `git diff --exit-code contract/catalog.json`, `composer generate:check`, `composer test` con los vectores en la
-  etiqueta `vectors-v2`, `composer lint:readme` y, solo en 8.5, `composer stan` y
-  `python3 -I tools/utf8-corpus.py --check` (abajo, «La lectura de UTF-8»).
+  `git diff --exit-code contract/catalog.json`, `composer generate:check`, `composer test` con los vectores fijados
+  (abajo, «Los vectores de conformidad»), `composer lint:readme` y, solo en 8.5, `composer stan`.
 - `lowest` (PHP 8.1): `composer update --prefer-lowest` y `composer test`, con los pisos de `composer.json`.
 - `no-mbstring` (PHP 8.1 y 8.5, sin `ext-mbstring`): el SDK no la exige, pero PHPUnit sí y no arranca sin ella.
   Comprueba que no esté cargada (ni un polyfill), instala con `--ignore-platform-req=ext-mbstring` y corre
-  `tests/sin-mbstring/verificar.php --exigir-sin-mbstring` (la lectura de UTF-8, sin PHPUnit) y `tests/package`.
+  `tests/sin-mbstring/verificar.php --exigir-sin-mbstring` (la lectura de UTF-8 y de los surrogates escapados, con el
+  corpus de los vectores fijados, sin PHPUnit) y `tests/package`.
   `tests/SinMbstringTest.php` corre el mismo verificador en las demás patas, para que no deje de funcionar.
 - `smoke` (Ubuntu): el grupo `prism` del humo contra Prism 5.14.2, con Node 22.
 - `sandbox` (Ubuntu): el grupo `sandbox` del humo; corre solo en la ejecución nocturna y a mano
@@ -94,51 +96,68 @@ junto con las dependencias de Composer (`.github/dependabot.yml`). Los jobs:
 `.github/workflows/release.yml` publica una versión: se corre a mano y crea la etiqueta tras una aprobación. Cómo se
 usa está en [RELEASING.md](RELEASING.md).
 
-## La lectura de UTF-8
+## La lectura de UTF-8 y de JSON
 
 `src/Interno/Utf8.php` lee el cuerpo de cada respuesta como UTF-8, con un U+FFFD por cada subparte maximal inválida
-(Unicode, capítulo 3, tablas 3-7 y 3-8), sin regex con retroceso y sin mbstring. Sus pruebas: `tests/Utf8Test.php`
-(las tablas, los bordes, las propiedades con un generador sembrado y el corpus), `tests/UnicodeMalFormadoTest.php`
-(un 2xx y la clasificación de un error) y `tests/Utf8RendimientoTest.php` (el tiempo, lineal).
+(Unicode, capítulo 3, tablas 3-7 y 3-8), sin regex con retroceso y sin mbstring: la regla U1 de la
+[guía](https://github.com/enrolamiento/sdk-conformance/blob/main/GUIDELINES.md) (§5, «Unicode mal formado»). Sus
+pruebas: `tests/Utf8Test.php` (las tablas, los bordes y las propiedades con un generador sembrado),
+`tests/UnicodeMalFormadoTest.php` (un 2xx y la clasificación de un error), `tests/Utf8RendimientoTest.php` (el tiempo,
+lineal) y, en la suite `conformance`, `tests/Conformance/Utf8CorpusVectoresTest.php`: los 5000 casos del corpus de
+`sdk-conformance` (`vectors/utf8-corpus.json`), cuyo esperado da un oráculo independiente
+(`bytes.decode('utf-8', 'replace')` de CPython), por `Utf8::reparar`, como un 200 (los casos `json`) y como un 500 por
+el método público.
 
-El corpus diferencial, `tests/fixtures/utf8-corpus.json`, son 5000 casos con semilla fija cuyo esperado da un oráculo
-independiente, `bytes.decode('utf-8', 'replace')` de CPython. Lo escribe `tools/utf8-corpus.py`, y la integración
-continua comprueba que regenerarlo no da diferencias:
-
-```sh
-python3 -I tools/utf8-corpus.py           # lo escribe
-python3 -I tools/utf8-corpus.py --check   # sale con 1 si el commiteado no es el que genera
-```
-
-Es provisorio: cuando `sdk-conformance` publique el corpus común de todos los SDK (`vectors/utf8-corpus.json`), las
-pruebas leerán ese y este fixture y su script se borran.
+`src/Interno/Json.php` lee el JSON de un 2xx y del `Message` de un error con la regla U3: antes de `json_decode`, un
+escáner de las cadenas del JSON (tres estados: fuera de un texto, en un texto y tras `\`) cambia cada escape
+`\uD800`–`\uDFFF` sin pareja por `\ufffd`. Un par alto y bajo queda; `"\\ud800"` (la barra escapada) no cambia; un
+escape cortado se deja para que `json_decode` lo rechace. Es lineal, sin regex y sin mbstring, y no recorre un texto
+que no tiene ningún `\u` seguido de `d` o `D` y de `8` a `f`. `NaN` e `Infinity` no son JSON y, con una clave repetida,
+gana la última (U5): lo hace `json_decode`, también con las claves que quedan iguales tras U3. Sus pruebas:
+`tests/JsonTest.php` (cada caso de U3 y U5, por `Json` y por el camino del SDK, y las propiedades con un generador
+sembrado) y `tests/JsonRendimientoTest.php` (10 MB, también sin JIT y con `pcre.backtrack_limit` bajo).
 
 ### Mutation testing
 
-`infection.json5.dist` corre [Infection](https://infection.github.io/) sobre `src/Interno/Utf8.php`, con un umbral de
-MSI del 90 %. No corre en la integración continua: se corre a mano al cambiar el decodificador, y el resultado va en
-el commit. Infection no está en `composer.json` (sus dependencias cambiarían lo que resuelve `composer update` en cada
-versión de PHP): instálelo aparte y córralo con un driver de cobertura (PCOV o Xdebug):
+`infection.json5.dist` corre [Infection](https://infection.github.io/) sobre `src/Interno/`, con un umbral de MSI del
+90 %. No corre en la integración continua: se corre a mano al cambiar el decodificador o el escáner, con el filtro del
+archivo, y el resultado va en el commit. Infection no está en `composer.json` (sus dependencias cambiarían lo que
+resuelve `composer update` en cada versión de PHP): instálelo aparte y córralo con un driver de cobertura (PCOV o
+Xdebug) y con `ENROLAMIENTO_VECTORES` (el corpus está en la suite `conformance`):
 
 ```sh
 composer require --working-dir=/tmp/infection infection/infection
 php /tmp/infection/vendor/bin/infection --configuration=infection.json5.dist --filter=src/Interno/Utf8.php
+php /tmp/infection/vendor/bin/infection --configuration=infection.json5.dist --filter=src/Interno/Json.php
 ```
 
-Los mutantes que sobreviven son equivalentes: cambian las condiciones de los atajos para las rachas de bytes
-inválidos (los desactivan o los aplican donde también son correctos), y la salida es la misma, solo más lenta.
+Los mutantes que sobreviven son equivalentes. En `Utf8.php`, cambian las condiciones de los atajos para las rachas de
+bytes inválidos (los desactivan o los aplican donde también son correctos), y la salida es la misma, solo más lenta.
+En `Json.php` (0.2.0: 121 mutantes, 3 sobreviven, MSI 97 %), dos aflojan el atajo (`\ud` sin mirar el dígito, o
+`d` o el dígito), que entonces recorre textos que no tiene que recorrer, sin cambiarlos; y uno salta 11 bytes en vez
+de 12 tras un par, y cae en el último dígito del bajo, que `strcspn` pasa igual.
 
 ## Los vectores de conformidad
 
 Las pruebas de conformidad (`tests/Conformance/`) leen los vectores de
 [enrolamiento/sdk-conformance](https://github.com/enrolamiento/sdk-conformance) desde la carpeta `vectors` que
-indique la variable `ENROLAMIENTO_VECTORES`; la integración continua los toma fijados a la etiqueta `vectors-v2`.
+indique la variable `ENROLAMIENTO_VECTORES`. La integración continua y `release.yml` los toma fijados, por ahora y
+de forma **provisoria**, al commit `a34c49a` de `main` de `sdk-conformance` (el formato 2 y los casos de U1, U2, U4 y
+U5); pasan a la etiqueta `vectors-v3`, que suma los casos de U3, cuando exista. Este SDK ya cumple U3: los casos de
+`vectors-v3` pasan contra un checkout local que los tenga.
 
 ```sh
 git clone https://github.com/enrolamiento/sdk-conformance ../sdk-conformance
-git -C ../sdk-conformance checkout vectors-v2
+git -C ../sdk-conformance checkout a34c49a          # provisorio: vectors-v3 cuando exista
 ENROLAMIENTO_VECTORES=$PWD/../sdk-conformance/vectors composer test
 ```
+
+`tests/Conformance/Vectores.php` entiende el formato 1 de todos los archivos y el formato 2 de `errores.json` y
+`reintentos.json` (una respuesta trae `cuerpo` o `cuerpoBase64`, en base64 canónico, exactamente uno; un reintento
+puede traer `esperado.datos`, que se compara con lo que devolvió la llamada), y el corpus de UTF-8. Rechaza una
+`version` que no conoce y toda clave que no conoce, en el archivo, en el caso, en `entrada`, en `esperado` y en cada
+respuesta: un harness que ignorara `cuerpoBase64` correría el caso con el cuerpo vacío y pasaría sin probar nada. Esa
+lectura la prueba `tests/FormatoDeVectoresTest.php` (suite `unit`, sin los vectores).
 
 Sin la variable, las pruebas de conformidad fallan con un mensaje que dice cómo definirla: no se saltan. Cómo se lee
 cada archivo de vectores está en el
@@ -191,4 +210,4 @@ Enrolamiento. Dónde se cumple cada una:
 | 9 | **Sandbox** | `src/ClienteEnrolamiento.php` (`URL_DEL_SANDBOX`); pruebas en `tests/ConstantesTest.php` y, contra el sandbox de verdad, el grupo `sandbox` de `tests/Humo/HumoTest.php` (job `sandbox`, cada noche). El README lo enseña en «Probar sin cuenta» y «Probar su integración». |
 | 10 | **Publicación** | `.github/workflows/release.yml` y `RELEASING.md`: la etiqueta `vX.Y.Z` la crea solo ese flujo, con una GitHub App, tras la aprobación del environment protegido `release`; una regla de etiquetas de versión impide crearlas a cualquier otro. Packagist publica cada etiqueta, y el flujo deja un borrador de GitHub Release con la sección del `CHANGELOG.md` (`tools/release-notes.php`, probado en `tests/ReleaseNotesTest.php`). `tests/package/` y el job `package` prueban lo que Composer instalaría. |
 | 11 | **Versión del contrato** | `src/ClienteEnrolamiento.php` (`VERSION`, y `User-Agent: enrolamiento-php/<VERSION>`), `src/Generated/Contrato.php` (`VERSION_DEL_CONTRATO`, generado) y `tools/generate.php` (`--check`); pruebas en `tests/ConstantesTest.php` y `tests/GeneradorTest.php`. La integración continua falla si regenerar el catálogo o el código da diff. |
-| 12 | **Conformidad** | `tests/Conformance/` (`Vectores.php` carga los archivos de `ENROLAMIENTO_VECTORES`): `webhooks.json`, `ambiente.json`, `parametros.json`, `errores.json` y `reintentos.json`, fijados a `vectors-v2` en la integración continua. |
+| 12 | **Conformidad** | `tests/Conformance/` (`Vectores.php` carga los archivos de `ENROLAMIENTO_VECTORES`): `webhooks.json`, `ambiente.json`, `parametros.json`, `errores.json` y `reintentos.json` (formato 2), y `utf8-corpus.json` (`Utf8CorpusVectoresTest.php`), fijados en la integración continua al commit `a34c49a` de `sdk-conformance`, de forma provisoria hasta `vectors-v3`. |

@@ -14,7 +14,8 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * `vectors/errores.json` de sdk-conformance (guía 5): la respuesta simulada, con `maxReintentos 0`, da el error de
- * la clase, la jerarquía y los campos esperados.
+ * la clase, la jerarquía y los campos esperados. El `cuerpo` del error no se compara: en PHP guarda los bytes tal como
+ * llegaron (U4).
  */
 final class ErroresVectoresTest extends TestCase
 {
@@ -38,12 +39,13 @@ final class ErroresVectoresTest extends TestCase
         self::assertIsArray($entrada['respuesta']);
         $respuesta = $entrada['respuesta'];
         self::assertIsInt($respuesta['status']);
-        self::assertIsArray($respuesta['cabeceras']);
-        self::assertIsString($respuesta['cuerpo']);
+        // `cabeceras` puede faltar: la respuesta no trae ninguna.
+        $cabeceras = $respuesta['cabeceras'] ?? [];
+        self::assertIsArray($cabeceras);
         /** @var array<string,string> $cabeceras */
-        $cabeceras = $respuesta['cabeceras'];
 
-        $transporte = new TransporteFalso(new RespuestaCruda($respuesta['status'], $cabeceras, $respuesta['cuerpo']));
+        // El cuerpo: `cuerpo` (texto) o, en el formato 2, `cuerpoBase64` (los bytes exactos).
+        $transporte = new TransporteFalso(new RespuestaCruda($respuesta['status'], $cabeceras, Vectores::cuerpo($respuesta)));
         $cliente = ClienteEnrolamiento::paraPruebas(
             ['usuario' => '11111111-1', 'apikey' => 'apikey-de-prueba', 'maxReintentos' => 0],
             $transporte,

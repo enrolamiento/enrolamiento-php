@@ -10,7 +10,8 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * `Utf8::reparar`: cada subparte maximal inválida es un U+FFFD (Unicode, capítulo 3, tablas 3-7 y 3-8), la regla U1
- * del plan «Unicode mal formado».
+ * del plan «Unicode mal formado». El corpus de sdk-conformance (`vectors/utf8-corpus.json`) lo corre
+ * `tests/Conformance/Utf8CorpusVectoresTest.php`.
  */
 final class Utf8Test extends TestCase
 {
@@ -172,30 +173,6 @@ final class Utf8Test extends TestCase
         }
 
         self::assertSame(bin2hex($esperado), bin2hex(Utf8::reparar($entrada)));
-    }
-
-    public function testElCorpusDiferencialCoincideConElOraculoDePython(): void
-    {
-        $texto = file_get_contents(__DIR__ . '/fixtures/utf8-corpus.json');
-        self::assertIsString($texto, 'Falta tests/fixtures/utf8-corpus.json: genérelo con python3 -I tools/utf8-corpus.py.');
-        $corpus = json_decode($texto, true, 512, JSON_THROW_ON_ERROR);
-        self::assertIsArray($corpus);
-        self::assertSame(1, $corpus['version']);
-        self::assertIsArray($corpus['casos']);
-        self::assertCount(5000, $corpus['casos']);
-
-        $distintos = [];
-        foreach ($corpus['casos'] as $i => $caso) {
-            self::assertIsArray($caso);
-            $entrada = hex2bin((string) $caso['entrada']);
-            self::assertIsString($entrada);
-            $obtenido = bin2hex(Utf8::reparar($entrada));
-            if ($obtenido !== $caso['esperado']) {
-                $distintos[] = sprintf('caso %d: %s → %s, esperado %s', $i, $caso['entrada'], $obtenido, $caso['esperado']);
-            }
-        }
-
-        self::assertSame([], array_slice($distintos, 0, 10), count($distintos) . ' casos distintos del oráculo.');
     }
 
     public function testLasPropiedadesConUnGeneradorSembrado(): void

@@ -12,8 +12,9 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * `vectors/reintentos.json` de sdk-conformance (guía 4): la secuencia de respuestas simuladas da los `intentos` y el
- * error final (`lanza`) esperados. Las esperas se registran sin esperar y el azar queda fijo en 0,5.
+ * `vectors/reintentos.json` de sdk-conformance (guía 4): la secuencia de respuestas simuladas da los `intentos`, el
+ * error final (`lanza`) y, en el formato 2, el valor devuelto (`datos`) esperados. Las esperas se registran sin
+ * esperar y el azar queda fijo en 0,5.
  */
 final class ReintentosVectoresTest extends TestCase
 {
@@ -45,12 +46,11 @@ final class ReintentosVectoresTest extends TestCase
                 continue;
             }
             self::assertIsInt($respuesta['status']);
-            self::assertIsString($respuesta['cuerpo']);
             // `cabeceras` puede faltar: la respuesta no trae ninguna.
             $cabeceras = $respuesta['cabeceras'] ?? [];
             self::assertIsArray($cabeceras);
             /** @var array<string,string> $cabeceras */
-            $respuestas[] = new RespuestaCruda($respuesta['status'], $cabeceras, $respuesta['cuerpo']);
+            $respuestas[] = new RespuestaCruda($respuesta['status'], $cabeceras, Vectores::cuerpo($respuesta));
         }
         $transporte = new TransporteFalso(...$respuestas);
 
@@ -71,8 +71,9 @@ final class ReintentosVectoresTest extends TestCase
         );
 
         $error = null;
+        $datos = null;
         try {
-            Vectores::llamarPorElMetodo($cliente, $entrada['operacion'], $entrada['params']);
+            $datos = Vectores::llamarPorElMetodo($cliente, $entrada['operacion'], $entrada['params']);
         } catch (EnrolamientoError $e) {
             $error = $e;
         }
@@ -85,6 +86,11 @@ final class ReintentosVectoresTest extends TestCase
             self::assertSame($esperado['lanza'], end($partes), $error->getMessage());
         } else {
             self::assertNull($error, $error === null ? '' : $error::class . ': ' . $error->getMessage());
+        }
+        // Formato 2: el valor que devolvió la llamada, como lo da `json_decode` asociativo (el orden de las claves
+        // también cuenta: el de la respuesta, con una clave repetida en el lugar de la primera).
+        if (array_key_exists('datos', $esperado)) {
+            self::assertSame($esperado['datos'], $datos, 'datos');
         }
     }
 }

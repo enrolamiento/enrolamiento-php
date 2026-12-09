@@ -36,12 +36,14 @@ jobs:
           extensions: curl, json
           coverage: none
           tools: composer:v2
-      # Fijados a sus etiquetas, nunca a main; subir de etiqueta es un cambio del SDK.
-      - name: Conformance vectors (vectors-v2)
+      # Fijados a una etiqueta (o, provisoriamente, a un commit), nunca a una rama; cambiarlos es un cambio del SDK.
+      # PROVISORIO: fijados al commit a34c49a de main (formato 2, U1, U2, U4 y U5) hasta que exista la etiqueta
+      # vectors-v3, con los casos de U3; entonces pasan a `ref: vectors-v3`.
+      - name: Conformance vectors (sdk-conformance a34c49a, provisional until vectors-v3)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: enrolamiento/sdk-conformance
-          ref: vectors-v2
+          ref: a34c49a32732083257acf3a92c2ec21b8dae8bba
           path: sdk-conformance
           persist-credentials: false
       - name: Catalog script (catalog-v1.1)
@@ -76,10 +78,6 @@ jobs:
       - name: Static analysis
         if: matrix.php == '8.5'
         run: composer stan
-      # El oráculo es bytes.decode('utf-8', 'replace') de CPython (el Python del runner).
-      - name: UTF-8 corpus matches its generator
-        if: matrix.php == '8.5'
-        run: python3 -I tools/utf8-corpus.py --check
 
   lowest:
     name: PHP 8.1, lowest dependencies
@@ -96,11 +94,13 @@ jobs:
           extensions: curl, json
           coverage: none
           tools: composer:v2
-      - name: Conformance vectors (vectors-v2)
+      # PROVISORIO: fijados al commit a34c49a de main (formato 2, U1, U2, U4 y U5) hasta que exista la etiqueta
+      # vectors-v3, con los casos de U3; entonces pasan a `ref: vectors-v3`.
+      - name: Conformance vectors (sdk-conformance a34c49a, provisional until vectors-v3)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: enrolamiento/sdk-conformance
-          ref: vectors-v2
+          ref: a34c49a32732083257acf3a92c2ec21b8dae8bba
           path: sdk-conformance
           persist-credentials: false
       # Lo más viejo que composer.json admite: psr/http-message 1.1, PHPUnit 10.5 y los pisos de las demás.
@@ -135,11 +135,23 @@ jobs:
       - name: ext-mbstring is not loaded
         run: |
           php -r 'exit(extension_loaded("mbstring") || function_exists("mb_strlen") ? 1 : 0);'
+      # PROVISORIO: fijados al commit a34c49a de main (formato 2, U1, U2, U4 y U5) hasta que exista la etiqueta
+      # vectors-v3, con los casos de U3; entonces pasan a `ref: vectors-v3`.
+      - name: Conformance vectors (sdk-conformance a34c49a, provisional until vectors-v3)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: enrolamiento/sdk-conformance
+          ref: a34c49a32732083257acf3a92c2ec21b8dae8bba
+          path: sdk-conformance
+          persist-credentials: false
       # PHPUnit, que es de desarrollo, pide ext-mbstring; el SDK no.
       - name: Install dependencies
         run: composer update --no-progress --prefer-dist --ignore-platform-req=ext-mbstring
+      # La tabla 3-8, el corpus de sdk-conformance, los surrogates escapados (U3), un error y un 2xx.
       - name: UTF-8 reading without ext-mbstring
         run: php tests/sin-mbstring/verificar.php --exigir-sin-mbstring
+        env:
+          ENROLAMIENTO_VECTORES: ${{ github.workspace }}/sdk-conformance/vectors
       - name: Install the package
         working-directory: tests/package
         run: composer install --no-progress --prefer-dist
@@ -275,11 +287,13 @@ jobs:
           extensions: curl, json
           coverage: none
           tools: composer:v2
-      - name: Conformance vectors (vectors-v2)
+      # PROVISORIO: fijados al commit a34c49a de main (formato 2, U1, U2, U4 y U5) hasta que exista la etiqueta
+      # vectors-v3, con los casos de U3; entonces pasan a `ref: vectors-v3`.
+      - name: Conformance vectors (sdk-conformance a34c49a, provisional until vectors-v3)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: enrolamiento/sdk-conformance
-          ref: vectors-v2
+          ref: a34c49a32732083257acf3a92c2ec21b8dae8bba
           path: sdk-conformance
           persist-credentials: false
       - name: Install dependencies

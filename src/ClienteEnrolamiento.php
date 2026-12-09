@@ -9,6 +9,7 @@ use Enrolamiento\Generated\GruposDelCliente;
 use Enrolamiento\Generated\Operaciones;
 use Enrolamiento\Interno\ClasificadorDeErrores;
 use Enrolamiento\Interno\Entorno;
+use Enrolamiento\Interno\Json;
 use Enrolamiento\Interno\Pedido;
 use Enrolamiento\Interno\Reintentos;
 use Enrolamiento\Interno\RespuestaCruda;
@@ -33,7 +34,7 @@ final class ClienteEnrolamiento
     use GruposDelCliente;
 
     /** Versión de este SDK. Va en el `User-Agent` de cada pedido (`enrolamiento-php/<VERSION>`). */
-    public const VERSION = '0.1.2';
+    public const VERSION = '0.2.0';
 
     /** `info.version` del contrato de la API del que se generó este SDK (guía 11). */
     public const VERSION_DEL_CONTRATO = Contrato::VERSION_DEL_CONTRATO;
@@ -360,8 +361,9 @@ final class ClienteEnrolamiento
      *
      * En este orden: el cuerpo se lee como UTF-8, con un U+FFFD por cada subparte maximal inválida
      * ({@see Utf8::reparar()}; el `charset` del `Content-Type` no cuenta); se quita un solo BOM inicial; vacío o con
-     * solo blanco de JSON es `null`; si no, se lee el JSON. Un BOM cortado (`EF BB`) es un U+FFFD, así que el cuerpo
-     * no es JSON.
+     * solo blanco de JSON es `null`; si no, se lee el JSON ({@see Json::decodificar()}): un escape `\uD800`–`\uDFFF`
+     * sin pareja, en un texto o una clave, es un U+FFFD. Un BOM cortado (`EF BB`) es un U+FFFD, así que el cuerpo no es
+     * JSON.
      *
      * @internal No es parte de la API pública del SDK: use los métodos de cada grupo.
      *
@@ -392,9 +394,8 @@ final class ClienteEnrolamiento
             return null;
         }
         try {
-            // Sin JSON_INVALID_UTF8_SUBSTITUTE: el texto ya es UTF-8 válido, y esa opción pondría un U+FFFD por
-            // byte.
-            return json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+            // Con U3: un surrogate escapado sin pareja es un U+FFFD, no un error.
+            return Json::decodificar($json);
         } catch (\JsonException) {
             // Lo lanza el ErrorDeApi de abajo, sin encadenar.
         }

@@ -211,6 +211,8 @@ final class ClasificadorDeErrores
 
     /**
      * El `Message` de un cuerpo JSON del framework, o `null` si el cuerpo no es un objeto JSON con `Message` de texto.
+     * El JSON se lee con {@see Json::decodificar()}: un escape `\uD800`–`\uDFFF` sin pareja es un U+FFFD (U3), en el
+     * `Message` y en cualquier otro campo, y nunca hace que el cuerpo deje de ser JSON.
      *
      * @param string $reparado El cuerpo ya reparado por {@see Utf8::reparar()}: UTF-8 válido.
      */
@@ -220,10 +222,8 @@ final class ClasificadorDeErrores
             return null;
         }
         try {
-            // Arreglo asociativo: un objeto con una clave que empieza con NUL es válido (como en Node), y como un
-            // objeto de PHP lanzaría. Sin JSON_INVALID_UTF8_SUBSTITUTE: el texto ya es UTF-8 válido, con un U+FFFD
-            // por subparte maximal como `TextDecoder` de Node; esa opción pondría uno por byte.
-            $json = json_decode($reparado, true, 512, JSON_THROW_ON_ERROR);
+            // Como un 2xx: con U3, un surrogate escapado sin pareja es un U+FFFD y el cuerpo sigue siendo JSON.
+            $json = Json::decodificar($reparado);
         } catch (\JsonException) {
             // No era JSON: se sigue como texto plano.
             return null;
