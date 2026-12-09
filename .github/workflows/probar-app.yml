@@ -36,24 +36,18 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
-      # Solo lecturas. El token sirve y alcanza a este repositorio y a ningún otro; los permisos que la API informe se
-      # muestran.
-      - name: The token reaches this repository with contents write
+      # Solo lecturas: el token sirve y alcanza a este repositorio y a ningún otro. El permiso `contents: write` ya lo
+      # probó el paso anterior. No se mira el campo `permissions` de la respuesta: con un token de instalación, GitHub
+      # lo informa todo en false (lo comprobó la primera corrida), así que no dice nada.
+      - name: The token reaches only this repository
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           gh api /installation/repositories > "$RUNNER_TEMP/repositorios.json"
           repositorios="$(jq -r '[.repositories[].full_name] | join(" ")' "$RUNNER_TEMP/repositorios.json")"
           echo "Repositorios del token: $repositorios"
-          permisos="$(jq -c '.repositories[0].permissions // "no informados"' "$RUNNER_TEMP/repositorios.json")"
-          echo "Permisos sobre el repositorio: $permisos"
           if [ "$repositorios" != "$GITHUB_REPOSITORY" ]; then
             echo "::error::El token tendría que alcanzar solo a $GITHUB_REPOSITORY."
-            exit 1
-          fi
-          escribe="$(jq -r '.repositories[0].permissions.push // "sin dato"' "$RUNNER_TEMP/repositorios.json")"
-          if [ "$escribe" = 'false' ]; then
-            echo '::error::El token no puede escribir en el repositorio (contents: write).'
             exit 1
           fi
           echo 'La clave de la App sirve: el token alcanza al repositorio con contents: write. No se creó nada.'
