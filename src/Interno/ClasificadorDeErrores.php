@@ -20,8 +20,8 @@ use Enrolamiento\ErrorDeTiempoAgotado;
 final class ClasificadorDeErrores
 {
     /**
-     * `CODIGO:resto`, con el código en mayúsculas. Sin `u`: un cuerpo con UTF-8 inválido no hace fallar la regex. Si
-     * `preg_match` falla (`false`), se lee como «sin código» y el texto sigue revisado por `legible()`.
+     * `CODIGO:resto`, con el código en mayúsculas. Sin `u`: lee por bytes, y el código es ASCII. Si `preg_match` falla
+     * (`false`), se lee como «sin código» y el texto sigue revisado por `legible()`.
      */
     private const CON_CODIGO = '/^([A-Z][A-Z0-9_]*):(.*)\z/s';
 
@@ -32,9 +32,8 @@ final class ClasificadorDeErrores
     private const BLANCO_DE_VARIOS_BYTES = ["\xC2\xA0", "\xEF\xBB\xBF"];
 
     /**
-     * El mismo blanco, para una regex. Por bytes, sin `u`, para no fallar con UTF-8 inválido. Repítalo solo con un
-     * cuantificador posesivo (`*+`, `++`): sin JIT, un grupo con `*` agota el límite de recursión de PCRE con unos
-     * 20 000 caracteres en blanco.
+     * El mismo blanco, para una regex. Por bytes, sin `u`. Repítalo solo con un cuantificador posesivo (`*+`, `++`):
+     * sin JIT, un grupo con `*` agota el límite de recursión de PCRE con unos 20 000 caracteres en blanco.
      */
     private const BLANCO = '(?:[ \t\n\r\0\x0B\f]|\xC2\xA0|\xEF\xBB\xBF)';
 
@@ -67,15 +66,24 @@ final class ClasificadorDeErrores
      * Un mensaje en HTML (la página de un WAF o de un proxy) nunca queda como `mensaje`: se usa un texto fijo. El
      * cuerpo completo sigue en `cuerpo`.
      *
+     * Todo se lee del cuerpo y de `X-Codigo-Error` reparados por {@see Utf8::reparar()}: cada subparte maximal que no
+     * es UTF-8 es un U+FFFD, así que `mensaje`, `codigo` y `subcodigo` nunca traen bytes inválidos, y la detección de
+     * HTML ve lo mismo que en los demás SDK (un `A0` suelto antes de `<head>` es un U+FFFD, no un espacio duro). La
+     * cabecera se repara para que `codigo` tampoco los traiga; el cuerpo que empieza con ese código, con los mismos
+     * bytes, se lee igual. `cuerpo` y `cabeceras` guardan los bytes tal como llegaron: un texto de PHP son bytes, y
+     * ahí está la respuesta completa.
+     *
      * @param array<string,string> $cabeceras Cabeceras de la respuesta, sin importar mayúsculas. Se pasan a
      *                                        minúsculas una vez: si un nombre viene repetido, gana el último valor.
      */
     public static function clasificar(string $operacion, int $status, array $cabeceras, string $cuerpo): ErrorDeApi
     {
         $cabeceras = array_change_key_case($cabeceras, CASE_LOWER);
-        $codigoEnCabecera = self::recortar($cabeceras['x-codigo-error'] ?? '');
+        $codigoEnCabecera = self::recortar(Utf8::reparar($cabeceras['x-codigo-error'] ?? ''));
         $codigoEnCabecera = $codigoEnCabecera === '' ? null : $codigoEnCabecera;
-        $texto = self::recortar($cuerpo);
+        // El cuerpo como texto, para clasificar; `$cuerpo`, con los bytes tal como llegaron, va al error.
+        $reparado = Utf8::reparar($cuerpo);
+        $texto = self::recortar($reparado);
 
         if ($status === 409 && $codigoEnCabecera === null) {
             $porOmision = 'Se excedió el número de pedidos permitido.';
@@ -84,7 +92,7 @@ final class ClasificadorDeErrores
         }
         if ($status === 401) {
             $porOmision = 'La API rechazó las credenciales.';
-            $mensaje = self::legible(self::mensajeDeFramework($cuerpo) ?? $texto, $porOmision, $porOmision);
+            $mensaje = self::legible(self::mensajeDeFramework($reparado) ?? $texto, $porOmision, $porOmision);
             return new ErrorDeAutenticacion($operacion, $status, null, null, $mensaje, null, $cabeceras, $cuerpo);
         }
         if ($status === 504 && $codigoEnCabecera === null) {
@@ -94,9 +102,9 @@ final class ClasificadorDeErrores
         if ($codigoEnCabecera !== null) {
             $reintentable = self::reintentable($cabeceras['x-reintentable'] ?? null);
             $subcodigo = null;
-            $mensaje = $cuerpo;
-            if (str_starts_with($cuerpo, $codigoEnCabecera . ':')) {
-                [$subcodigo, $mensaje] = self::separarSubcodigo(substr($cuerpo, strlen($codigoEnCabecera) + 1));
+            $mensaje = $reparado;
+            if (str_starts_with($reparado, $codigoEnCabecera . ':')) {
+                [$subcodigo, $mensaje] = self::separarSubcodigo(substr($reparado, strlen($codigoEnCabecera) + 1));
             }
             return new ErrorDeNegocio(
                 $operacion,
@@ -109,12 +117,12 @@ final class ClasificadorDeErrores
                 $cuerpo,
             );
         }
-        $mensajeDeFramework = self::mensajeDeFramework($cuerpo);
+        $mensajeDeFramework = self::mensajeDeFramework($reparado);
         if ($mensajeDeFramework !== null) {
             $mensaje = self::legible($mensajeDeFramework, self::MENSAJE_SIN_TEXTO, self::MENSAJE_HTML);
             return new ErrorDeFramework($operacion, $status, null, null, $mensaje, null, $cabeceras, $cuerpo);
         }
-        if (preg_match(self::CON_CODIGO, $cuerpo, $partes) === 1) {
+        if (preg_match(self::CON_CODIGO, $reparado, $partes) === 1) {
             [$subcodigo, $mensaje] = self::separarSubcodigo($partes[2]);
             return new ErrorDeNegocio(
                 $operacion,
@@ -127,7 +135,7 @@ final class ClasificadorDeErrores
                 $cuerpo,
             );
         }
-        $mensaje = self::legible($cuerpo, self::MENSAJE_SIN_TEXTO, self::MENSAJE_HTML_DE_INTERMEDIARIO);
+        $mensaje = self::legible($reparado, self::MENSAJE_SIN_TEXTO, self::MENSAJE_HTML_DE_INTERMEDIARIO);
         return new ErrorDeNegocio($operacion, $status, null, null, $mensaje, null, $cabeceras, $cuerpo);
     }
 
@@ -203,16 +211,19 @@ final class ClasificadorDeErrores
 
     /**
      * El `Message` de un cuerpo JSON del framework, o `null` si el cuerpo no es un objeto JSON con `Message` de texto.
+     *
+     * @param string $reparado El cuerpo ya reparado por {@see Utf8::reparar()}: UTF-8 válido.
      */
-    private static function mensajeDeFramework(string $cuerpo): ?string
+    private static function mensajeDeFramework(string $reparado): ?string
     {
-        if (!str_starts_with(self::recortar($cuerpo), '{')) {
+        if (!str_starts_with(self::recortar($reparado), '{')) {
             return null;
         }
         try {
             // Arreglo asociativo: un objeto con una clave que empieza con NUL es válido (como en Node), y como un
-            // objeto de PHP lanzaría. Como Node y .NET, un byte que no es UTF-8 se lee como U+FFFD.
-            $json = json_decode($cuerpo, true, 512, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+            // objeto de PHP lanzaría. Sin JSON_INVALID_UTF8_SUBSTITUTE: el texto ya es UTF-8 válido, con un U+FFFD
+            // por subparte maximal como `TextDecoder` de Node; esa opción pondría uno por byte.
+            $json = json_decode($reparado, true, 512, JSON_THROW_ON_ERROR);
         } catch (\JsonException) {
             // No era JSON: se sigue como texto plano.
             return null;

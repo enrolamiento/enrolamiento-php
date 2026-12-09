@@ -4,7 +4,23 @@ Todos los cambios relevantes de este paquete se anotan aquí. El formato sigue
 [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones siguen
 [Versionado Semántico](https://semver.org/lang/es/).
 
-## Sin publicar
+## 0.1.2 - 2026-12-09
+
+Lee igual que el SDK de Node una respuesta con bytes que no son UTF-8.
+
+### Corregido
+
+- El `mensaje`, el `codigo` y el `subcodigo` de un `ErrorDeApi` ya no traen bytes que no son UTF-8: el cuerpo de un
+  error y la cabecera `X-Codigo-Error` se leen como UTF-8, con un U+FFFD por cada secuencia inválida, en un texto sin
+  código, después de `CODIGO:` o de `SUBCODIGO:`, en un 401 y en un 409. Antes quedaban los bytes crudos, y un
+  `json_encode` del mensaje o un registro en UTF-8 podían fallar con ellos. `cuerpo` sigue guardando los bytes tal
+  como llegaron.
+
+### Cambiado
+
+- Una secuencia de bytes que no es UTF-8 válido en un 2xx se lee como un solo U+FFFD por subparte maximal (Unicode,
+  capítulo 3), como `TextDecoder` de Node, y no como un U+FFFD por byte: `"\xE2\x82"` (un € cortado) es ahora un
+  U+FFFD, no dos. Lo mismo en el `Message` del framework.
 
 ## 0.1.1 - 2026-12-08
 

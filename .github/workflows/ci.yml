@@ -76,6 +76,10 @@ jobs:
       - name: Static analysis
         if: matrix.php == '8.5'
         run: composer stan
+      # El oráculo es bytes.decode('utf-8', 'replace') de CPython (el Python del runner).
+      - name: UTF-8 corpus matches its generator
+        if: matrix.php == '8.5'
+        run: python3 -I tools/utf8-corpus.py --check
 
   lowest:
     name: PHP 8.1, lowest dependencies
@@ -106,6 +110,42 @@ jobs:
         run: composer test
         env:
           ENROLAMIENTO_VECTORES: ${{ github.workspace }}/sdk-conformance/vectors
+
+  # El SDK no exige ext-mbstring. PHPUnit sí (no arranca sin ella), así que aquí corren, sin mbstring, el verificador
+  # de la lectura de UTF-8 y el paquete instalado.
+  no-mbstring:
+    name: PHP ${{ matrix.php }} without ext-mbstring
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.1', '8.5']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: curl, json, :mbstring
+          coverage: none
+          tools: composer:v2
+      - name: ext-mbstring is not loaded
+        run: |
+          php -r 'exit(extension_loaded("mbstring") || function_exists("mb_strlen") ? 1 : 0);'
+      # PHPUnit, que es de desarrollo, pide ext-mbstring; el SDK no.
+      - name: Install dependencies
+        run: composer update --no-progress --prefer-dist --ignore-platform-req=ext-mbstring
+      - name: UTF-8 reading without ext-mbstring
+        run: php tests/sin-mbstring/verificar.php --exigir-sin-mbstring
+      - name: Install the package
+        working-directory: tests/package
+        run: composer install --no-progress --prefer-dist
+      - name: Call the API through the installed package
+        working-directory: tests/package
+        run: php run.php
 
   smoke:
     name: Smoke test against Prism

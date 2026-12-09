@@ -51,7 +51,11 @@ class ErrorDeApi extends EnrolamientoError
      */
     public readonly array $cabeceras;
 
-    /** Cuerpo de la respuesta, completo, como texto. */
+    /**
+     * Cuerpo de la respuesta, completo, con los bytes tal como llegaron: puede traer bytes que no son UTF-8.
+     * `mensaje`, `codigo` y `subcodigo` se leen de él como UTF-8, con un U+FFFD por cada secuencia inválida, y nunca
+     * los traen.
+     */
     public readonly string $cuerpo;
 
     /**

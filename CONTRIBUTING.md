@@ -16,7 +16,9 @@ composer validate --strict  # composer.json
 `tests/package/`), `conformance` (los vectores de `sdk-conformance`) y `humo` (contra un servidor de verdad, abajo).
 Sin `--testsuite`, PHPUnit corre `unit` y `conformance` (`defaultTestSuite`). Para correr una sola:
 `composer test -- --testsuite unit`. Una advertencia o una prueba riesgosa hacen fallar la corrida (`failOnWarning`,
-`failOnRisky`).
+`failOnRisky`). Las pruebas de rendimiento de la lectura de UTF-8 (`tests/Utf8RendimientoTest.php`, grupo
+`rendimiento`, unos 30 segundos) corren siempre en la integración continua; en local, las salta
+`composer test -- --exclude-group rendimiento`.
 
 La integración continua corre las pruebas en PHP 8.1, 8.2, 8.3, 8.4 y 8.5, en Linux, y en 8.1 y 8.5 en Windows;
 localmente basta la versión que tenga. Solo use sintaxis y funciones de PHP 8.1 en `src/`, `tools/` y `tests/`.
@@ -75,8 +77,13 @@ junto con las dependencias de Composer (`.github/dependabot.yml`). Los jobs:
 - `test` (Ubuntu, PHP 8.1 a 8.5): `composer update`, `composer validate --strict`, el contrato en formato canónico,
   `composer catalog` con el script de `enrolamiento/sdk-conformance` en la etiqueta `catalog-v1.1` (Node 22) y
   `git diff --exit-code contract/catalog.json`, `composer generate:check`, `composer test` con los vectores en la
-  etiqueta `vectors-v2`, `composer lint:readme` y, solo en 8.5, `composer stan`.
+  etiqueta `vectors-v2`, `composer lint:readme` y, solo en 8.5, `composer stan` y
+  `python3 -I tools/utf8-corpus.py --check` (abajo, «La lectura de UTF-8»).
 - `lowest` (PHP 8.1): `composer update --prefer-lowest` y `composer test`, con los pisos de `composer.json`.
+- `no-mbstring` (PHP 8.1 y 8.5, sin `ext-mbstring`): el SDK no la exige, pero PHPUnit sí y no arranca sin ella.
+  Comprueba que no esté cargada (ni un polyfill), instala con `--ignore-platform-req=ext-mbstring` y corre
+  `tests/sin-mbstring/verificar.php --exigir-sin-mbstring` (la lectura de UTF-8, sin PHPUnit) y `tests/package`.
+  `tests/SinMbstringTest.php` corre el mismo verificador en las demás patas, para que no deje de funcionar.
 - `smoke` (Ubuntu): el grupo `prism` del humo contra Prism 5.14.2, con Node 22.
 - `sandbox` (Ubuntu): el grupo `sandbox` del humo; corre solo en la ejecución nocturna y a mano
   (`workflow_dispatch`), e informa sin frenar nada (`continue-on-error`). En la nocturna es lo único que corre.
@@ -86,6 +93,40 @@ junto con las dependencias de Composer (`.github/dependabot.yml`). Los jobs:
 
 `.github/workflows/release.yml` publica una versión: se corre a mano y crea la etiqueta tras una aprobación. Cómo se
 usa está en [RELEASING.md](RELEASING.md).
+
+## La lectura de UTF-8
+
+`src/Interno/Utf8.php` lee el cuerpo de cada respuesta como UTF-8, con un U+FFFD por cada subparte maximal inválida
+(Unicode, capítulo 3, tablas 3-7 y 3-8), sin regex con retroceso y sin mbstring. Sus pruebas: `tests/Utf8Test.php`
+(las tablas, los bordes, las propiedades con un generador sembrado y el corpus), `tests/UnicodeMalFormadoTest.php`
+(un 2xx y la clasificación de un error) y `tests/Utf8RendimientoTest.php` (el tiempo, lineal).
+
+El corpus diferencial, `tests/fixtures/utf8-corpus.json`, son 5000 casos con semilla fija cuyo esperado da un oráculo
+independiente, `bytes.decode('utf-8', 'replace')` de CPython. Lo escribe `tools/utf8-corpus.py`, y la integración
+continua comprueba que regenerarlo no da diferencias:
+
+```sh
+python3 -I tools/utf8-corpus.py           # lo escribe
+python3 -I tools/utf8-corpus.py --check   # sale con 1 si el commiteado no es el que genera
+```
+
+Es provisorio: cuando `sdk-conformance` publique el corpus común de todos los SDK (`vectors/utf8-corpus.json`), las
+pruebas leerán ese y este fixture y su script se borran.
+
+### Mutation testing
+
+`infection.json5.dist` corre [Infection](https://infection.github.io/) sobre `src/Interno/Utf8.php`, con un umbral de
+MSI del 90 %. No corre en la integración continua: se corre a mano al cambiar el decodificador, y el resultado va en
+el commit. Infection no está en `composer.json` (sus dependencias cambiarían lo que resuelve `composer update` en cada
+versión de PHP): instálelo aparte y córralo con un driver de cobertura (PCOV o Xdebug):
+
+```sh
+composer require --working-dir=/tmp/infection infection/infection
+php /tmp/infection/vendor/bin/infection --configuration=infection.json5.dist --filter=src/Interno/Utf8.php
+```
+
+Los mutantes que sobreviven son equivalentes: cambian las condiciones de los atajos para las rachas de bytes
+inválidos (los desactivan o los aplican donde también son correctos), y la salida es la misma, solo más lenta.
 
 ## Los vectores de conformidad
 

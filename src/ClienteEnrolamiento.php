@@ -16,6 +16,7 @@ use Enrolamiento\Interno\Secreto;
 use Enrolamiento\Interno\Transporte;
 use Enrolamiento\Interno\TransporteCurl;
 use Enrolamiento\Interno\TransportePsr18;
+use Enrolamiento\Interno\Utf8;
 use Enrolamiento\Interno\Validacion;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestFactoryInterface;
@@ -32,7 +33,7 @@ final class ClienteEnrolamiento
     use GruposDelCliente;
 
     /** Versión de este SDK. Va en el `User-Agent` de cada pedido (`enrolamiento-php/<VERSION>`). */
-    public const VERSION = '0.1.1';
+    public const VERSION = '0.1.2';
 
     /** `info.version` del contrato de la API del que se generó este SDK (guía 11). */
     public const VERSION_DEL_CONTRATO = Contrato::VERSION_DEL_CONTRATO;
@@ -354,8 +355,13 @@ final class ClienteEnrolamiento
     /**
      * Como {@see llamar()}, pero devuelve el cuerpo de la respuesta 2xx decodificado (guía 5, «Un 2xx que no es
      * JSON»): `null` si, sin un BOM al comienzo, queda vacío o con solo blanco de JSON; si no, el JSON como arreglo
-     * asociativo (un objeto o una lista) o como valor simple (texto, número, booleano o `null`). Un byte que no es
-     * UTF-8 se lee como U+FFFD. La entrada de los métodos generados.
+     * asociativo (un objeto o una lista) o como valor simple (texto, número, booleano o `null`). La entrada de los
+     * métodos generados.
+     *
+     * En este orden: el cuerpo se lee como UTF-8, con un U+FFFD por cada subparte maximal inválida
+     * ({@see Utf8::reparar()}; el `charset` del `Content-Type` no cuenta); se quita un solo BOM inicial; vacío o con
+     * solo blanco de JSON es `null`; si no, se lee el JSON. Un BOM cortado (`EF BB`) es un U+FFFD, así que el cuerpo
+     * no es JSON.
      *
      * @internal No es parte de la API pública del SDK: use los métodos de cada grupo.
      *
@@ -377,20 +383,24 @@ final class ClienteEnrolamiento
         #[\SensitiveParameter] array $opciones = [],
     ): mixed {
         $respuesta = $this->llamar($operacionId, $params, $opciones);
-        $json = str_starts_with($respuesta->cuerpo, self::BOM)
-            ? substr($respuesta->cuerpo, strlen(self::BOM))
-            : $respuesta->cuerpo;
+        // El BOM se quita después de reparar: un BOM cortado ya es un U+FFFD y no se confunde con uno entero.
+        $json = Utf8::reparar($respuesta->cuerpo);
+        if (str_starts_with($json, self::BOM)) {
+            $json = substr($json, strlen(self::BOM));
+        }
         if (trim($json, self::BLANCO_DE_JSON) === '') {
             return null;
         }
         try {
-            return json_decode($json, true, 512, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+            // Sin JSON_INVALID_UTF8_SUBSTITUTE: el texto ya es UTF-8 válido, y esa opción pondría un U+FFFD por
+            // byte.
+            return json_decode($json, true, 512, JSON_THROW_ON_ERROR);
         } catch (\JsonException) {
             // Lo lanza el ErrorDeApi de abajo, sin encadenar.
         }
 
-        // Un texto fijo, sin nada del cuerpo, que sigue completo en `cuerpo`. Nunca se reintenta: `llamar()` ya
-        // devolvió el 2xx.
+        // Un texto fijo, sin nada del cuerpo, que sigue completo y sin reparar en `cuerpo`. Nunca se reintenta:
+        // `llamar()` ya devolvió el 2xx.
         throw new ErrorDeApi(
             $operacionId,
             $respuesta->status,

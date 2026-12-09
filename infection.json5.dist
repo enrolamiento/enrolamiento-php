@@ -1,0 +1,17 @@
+{
+    // Mutation testing del decodificador de UTF-8 (Utf8::reparar), con umbral del 90 %. Se corre a mano; cómo, en
+    // CONTRIBUTING.md («Mutation testing»). Las pruebas de rendimiento no matan mutantes y tardan: se excluyen.
+    "$schema": "https://raw.githubusercontent.com/infection/infection/0.31.9/resources/schema.json",
+    "source": {
+        "directories": ["src/Interno"]
+    },
+    "timeout": 30,
+    "logs": {
+        "text": ".infection/infection.log",
+        "summary": ".infection/summary.log"
+    },
+    "tmpDir": ".infection/tmp",
+    "minMsi": 90,
+    "minCoveredMsi": 90,
+    "testFrameworkOptions": "--exclude-group=rendimiento"
+}

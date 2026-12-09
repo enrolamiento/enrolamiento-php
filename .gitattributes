@@ -18,3 +18,5 @@
 /RELEASING.md       export-ignore
 /phpstan.neon.dist  export-ignore
 /phpunit.xml.dist   export-ignore
+/infection.json5.dist export-ignore
+/.infection         export-ignore

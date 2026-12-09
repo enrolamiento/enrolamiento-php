@@ -119,7 +119,9 @@ Cada método devuelve el JSON de la respuesta 200 como arreglo asociativo, con l
 (`$certificacion['Estado']`, `$cafs['Cafs']`), o un texto, un entero o un booleano cuando la operación responde eso
 (`caf->descargar` y `caf->reobtener` devuelven el XML del CAF en base64: decodifíquelo con `base64_decode`;
 `certificados->validar`, `true`). Devuelve `null` si la respuesta 2xx no trae datos: vacía, o con solo un BOM
-al comienzo y blanco de JSON (espacio, tabulación, salto de línea o retorno de carro).
+al comienzo y blanco de JSON (espacio, tabulación, salto de línea o retorno de carro). El cuerpo se lee siempre como
+UTF-8, diga lo que diga el `charset` de `Content-Type`: cada secuencia de bytes que no es UTF-8 válido se lee como un
+U+FFFD (�), como en el SDK de Node.
 
 **Lea cada campo con `??`**, por ejemplo `$estadisticas['Total'] ?? 0`. Hoy el contrato no marca como obligatorio
 ningún campo de las respuestas: la forma del PHPDoc los declara todos opcionales y PHPStan reporta un acceso directo
@@ -173,7 +175,8 @@ foreach ($cafs['Cafs'] ?? [] as $caf) {
 Lo que lanza el SDK hereda de `EnrolamientoError`, que extiende `\RuntimeException`. Cuando la API respondió con un
 status que no es 2xx, o con un 2xx con algo que no es JSON, el error hereda además de `ErrorDeApi`, con `status`,
 `codigo`, `subcodigo`, `mensaje`, `reintentable`, `operacion`, `cabeceras`, `cuerpo` y `urlDeAyuda`, la dirección
-donde la guía explica ese `codigo`. Son propiedades públicas de solo lectura.
+donde la guía explica ese `codigo`. Son propiedades públicas de solo lectura. `cuerpo` guarda los bytes tal como
+llegaron; `mensaje`, `codigo` y `subcodigo` se leen de él como UTF-8, con un U+FFFD por cada secuencia inválida.
 
 | Clase | Cuándo |
 |---|---|
