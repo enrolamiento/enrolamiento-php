@@ -35,11 +35,21 @@ verlos y falla sin crear nada.
 
 ## Cada versión
 
-1. Suba la versión en `ClienteEnrolamiento::VERSION` (`src/ClienteEnrolamiento.php`) y en las pruebas que la fijan
-   (`tests/ConstantesTest.php` y el `User-Agent` de `tests/PedidoTest.php`): las pruebas fallan si no coinciden. En
-   `CHANGELOG.md`, cambie el título `## Sin publicar` por el de la versión, con la fecha del día en que va a correr el
-   flujo: `## X.Y.Z - AAAA-MM-DD`. Si la fecha cambia antes de publicar, corríjala en un commit. Llévelo a `main` y
-   espere la integración continua en verde.
+1. Con lo que la versión cambia ya escrito en la sección `## Sin publicar` de `CHANGELOG.md`, prepare la versión con
+   la fecha del día en que va a correr el flujo (por omisión, la de hoy en UTC):
+
+   ```sh
+   composer preparar -- X.Y.Z                        # o: php tools/release-notes.php preparar X.Y.Z
+   composer preparar -- X.Y.Z --fecha AAAA-MM-DD     # otra fecha
+   ```
+
+   Cambia el árbol de trabajo y no commitea: sube la versión en `ClienteEnrolamiento::VERSION`
+   (`src/ClienteEnrolamiento.php`) y en las pruebas que la fijan (`tests/ConstantesTest.php` y el `User-Agent` de
+   `tests/PedidoTest.php`), cambia el título `## Sin publicar` por `## X.Y.Z - AAAA-MM-DD` y deja arriba una sección
+   `## Sin publicar` nueva y vacía, para lo que cambie después. No toca nada, y dice por qué, si la versión no es
+   `X.Y.Z` o no es mayor que la actual, si el CHANGELOG ya la tiene, o si `## Sin publicar` falta o está vacía. Revise
+   el diff, commitéelo, llévelo a `main` y espere la integración continua en verde. Si la fecha cambia antes de
+   publicar, corríjala en un commit.
 
    Lo que la versión cambia de cara al integrador (una operación nueva, un error distinto) va en el CHANGELOG con la
    misma voz del README: esa sección es el texto del GitHub Release.
@@ -72,7 +82,6 @@ verlos y falla sin crear nada.
    cuenta `enrolabot`, use **Update** y revise el aviso de la integración.
 6. Publique el borrador de GitHub Release (Releases › el borrador › **Publish release**). Hasta entonces no es
    público.
-7. Agregue una sección `## Sin publicar` nueva arriba de la publicada, para lo que cambie después.
 
 Una versión publicada no se cambia: ni la etiqueta ni lo que Packagist instaló. Si salió con un error, publique
 `X.Y.Z+1` con la corrección.

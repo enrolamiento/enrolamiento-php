@@ -59,6 +59,7 @@
         "generate": "php tools/generate.php",
         "generate:check": "php tools/generate.php --check",
         "lint:readme": "php tools/lint-readme.php",
-        "contract:pull": "php tools/pull-contract.php"
+        "contract:pull": "php tools/pull-contract.php",
+        "preparar": "php tools/release-notes.php preparar"
     }
 }

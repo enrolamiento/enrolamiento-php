@@ -14,6 +14,18 @@
 // argumentos o no puede leer el archivo.
 //
 // Una línea `## ` dentro de un bloque de código (entre cercas ``` o ~~~) no es un título: no corta la sección.
+//
+// Preparar una versión (RELEASING.md, paso 1):
+//
+//      php tools/release-notes.php preparar 0.3.0          (o `composer preparar -- 0.3.0`)
+//      php tools/release-notes.php preparar 0.3.0 --fecha 2026-12-20
+//
+// Cambia el árbol de trabajo y no commitea: pone la versión en todos los archivos que la llevan (archivosConVersion())
+// y en CHANGELOG.md cambia el título `## Sin publicar` por `## 0.3.0 - <fecha>`, con una sección `## Sin publicar`
+// nueva y vacía arriba. La fecha es la de hoy en UTC, salvo con --fecha. Sale con 1 sin tocar nada si la versión no es
+// X.Y.Z (sin la v ni sufijos) o no es mayor que ClienteEnrolamiento::VERSION, si el CHANGELOG ya tiene la versión, no
+// tiene `## Sin publicar` o esa sección está vacía, o si un archivo no trae la versión actual donde se la espera. Con
+// --raiz trabaja sobre otra copia del repositorio (las pruebas).
 
 declare(strict_types=1);
 
@@ -24,12 +36,16 @@ exit(principal(array_slice($argv, 1)));
  */
 function principal(array $argumentos): int
 {
+    if (($argumentos[0] ?? null) === 'preparar') {
+        return principalDePreparar(array_slice($argumentos, 1));
+    }
     $verificar = ($argumentos[0] ?? null) === '--verificar';
     if ($verificar) {
         array_shift($argumentos);
     }
     if (count($argumentos) < 1 || count($argumentos) > 2) {
-        fwrite(STDERR, "Uso: php tools/release-notes.php [--verificar] <versión> [<CHANGELOG.md>]\n");
+        fwrite(STDERR, "Uso: php tools/release-notes.php [--verificar] <versión> [<CHANGELOG.md>]\n"
+            . "     php tools/release-notes.php preparar <X.Y.Z> [--fecha AAAA-MM-DD] [--raiz <carpeta>]\n");
 
         return 2;
     }
@@ -171,4 +187,167 @@ function indiceDelTitulo(array $lineas, string $version): int
         }
     }
     throw new RuntimeException("el CHANGELOG no tiene la versión {$version}.");
+}
+
+/**
+ * Los archivos que llevan la versión del SDK, relativos a la raíz del repositorio, y dónde: la versión va en el lugar
+ * de `%s`, y cada patrón aparece una sola vez en su archivo. `tests/PrepararTest.php` comprueba que en el repositorio
+ * no haya otro archivo con la versión actual. Una función y no una constante: el `exit` de arriba corre antes de que
+ * se defina una constante de este archivo.
+ *
+ * @return array<string, string>
+ */
+function archivosConVersion(): array
+{
+    return [
+        'src/ClienteEnrolamiento.php' => "public const VERSION = '%s';",
+        'tests/ConstantesTest.php' => "self::assertSame('%s', ClienteEnrolamiento::VERSION);",
+        'tests/PedidoTest.php' => "self::assertSame('enrolamiento-php/%s', \$sinCuerpo['user-agent']);",
+    ];
+}
+
+/**
+ * @param list<string> $argumentos
+ */
+function principalDePreparar(array $argumentos): int
+{
+    $version = null;
+    $fecha = gmdate('Y-m-d');
+    $raiz = dirname(__DIR__);
+    for ($i = 0; $i < count($argumentos); $i++) {
+        $argumento = $argumentos[$i];
+        $valor = $argumentos[$i + 1] ?? '--';
+        if (($argumento === '--fecha' || $argumento === '--raiz') && !str_starts_with($valor, '--')) {
+            $i++;
+            if ($argumento === '--fecha') {
+                $fecha = $valor;
+            } else {
+                $raiz = $valor;
+            }
+        } elseif ($version === null && !str_starts_with($argumento, '--')) {
+            $version = $argumento;
+        } else {
+            $version = null;
+            break;
+        }
+    }
+    if ($version === null) {
+        fwrite(STDERR, "Uso: php tools/release-notes.php preparar <X.Y.Z> [--fecha AAAA-MM-DD] [--raiz <carpeta>]\n");
+
+        return 2;
+    }
+    try {
+        $cambios = preparar($raiz, $version, $fecha);
+    } catch (RuntimeException $error) {
+        fwrite(STDERR, "preparar: {$error->getMessage()} No se cambió ningún archivo.\n");
+
+        return 1;
+    }
+    // Primero se arman todos los archivos y después se escriben: un error no deja la versión a medio subir.
+    foreach ($cambios as $archivo => $contenido) {
+        if (file_put_contents("{$raiz}/{$archivo}", $contenido) === false) {
+            fwrite(STDERR, "preparar: no se pudo escribir {$archivo}.\n");
+
+            return 2;
+        }
+    }
+    echo "Versión {$version} preparada con fecha {$fecha}: ", implode(', ', array_keys($cambios)), ".\n";
+    echo "Revise el diff (git diff), commitéelo y llévelo a main (RELEASING.md).\n";
+
+    return 0;
+}
+
+/**
+ * Lo que cambia `preparar`, sin escribirlo: el contenido nuevo de cada archivo, por su ruta relativa a la raíz.
+ *
+ * @return array<string, string>
+ *
+ * @throws RuntimeException Si algo impide preparar la versión.
+ */
+function preparar(string $raiz, string $version, string $fecha): array
+{
+    if (preg_match('/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/', $version) !== 1) {
+        // Sin repetir el valor: puede ser cualquier cosa.
+        throw new RuntimeException('la versión tiene que ser X.Y.Z (por ejemplo 0.3.0), sin la v ni sufijos.');
+    }
+    $dia = DateTimeImmutable::createFromFormat('!Y-m-d', $fecha);
+    if ($dia === false || $dia->format('Y-m-d') !== $fecha) {
+        throw new RuntimeException('la fecha tiene que ser AAAA-MM-DD y existir.');
+    }
+
+    $cliente = leer($raiz, 'src/ClienteEnrolamiento.php');
+    if (preg_match("/public const VERSION = '([^']*)';/", $cliente, $coincidencia) !== 1) {
+        throw new RuntimeException('no se encontró ClienteEnrolamiento::VERSION en src/ClienteEnrolamiento.php.');
+    }
+    $actual = $coincidencia[1];
+    if (version_compare($version, $actual, '<=')) {
+        throw new RuntimeException("la versión {$version} no es mayor que la actual, {$actual}.");
+    }
+
+    $cambios = [];
+    foreach (archivosConVersion() as $archivo => $patron) {
+        $texto = leer($raiz, $archivo);
+        $antes = sprintf($patron, $actual);
+        $veces = substr_count($texto, $antes);
+        if ($veces !== 1) {
+            throw new RuntimeException(
+                "{$archivo} tiene que traer una vez «{$antes}», y lo trae {$veces}: "
+                . 'corrija el archivo o archivosConVersion().',
+            );
+        }
+        $cambios[$archivo] = str_replace($antes, sprintf($patron, $version), $texto);
+    }
+    $cambios['CHANGELOG.md'] = changelogPreparado(leer($raiz, 'CHANGELOG.md'), $version, $fecha);
+
+    return $cambios;
+}
+
+/**
+ * El CHANGELOG con `## Sin publicar` fechado como `## <version> - <fecha>` y una sección `## Sin publicar` vacía
+ * arriba. Respeta el fin de línea del archivo.
+ *
+ * @throws RuntimeException
+ */
+function changelogPreparado(string $changelog, string $version, string $fecha): string
+{
+    $lineas = lineas($changelog);
+    try {
+        indiceDelTitulo($lineas, $version);
+        $repetida = true;
+    } catch (RuntimeException) {
+        $repetida = false;
+    }
+    if ($repetida) {
+        throw new RuntimeException("el CHANGELOG ya tiene la versión {$version}.");
+    }
+    $enCodigo = dentroDeCodigo($lineas);
+    $indice = null;
+    foreach ($lineas as $i => $linea) {
+        if (!$enCodigo[$i] && rtrim($linea) === '## Sin publicar') {
+            $indice = $i;
+            break;
+        }
+    }
+    if ($indice === null) {
+        throw new RuntimeException('el CHANGELOG no tiene la sección «## Sin publicar».');
+    }
+    if (notasDeVersion($changelog, 'Sin publicar') === '') {
+        throw new RuntimeException(
+            'la sección «## Sin publicar» del CHANGELOG está vacía: escriba qué cambia en la versión.',
+        );
+    }
+    array_splice($lineas, $indice, 1, ['## Sin publicar', '', "## {$version} - {$fecha}"]);
+    $fin = str_contains($changelog, "\r\n") ? "\r\n" : "\n";
+
+    return implode($fin, $lineas);
+}
+
+function leer(string $raiz, string $archivo): string
+{
+    $texto = @file_get_contents("{$raiz}/{$archivo}");
+    if ($texto === false) {
+        throw new RuntimeException("no se pudo leer {$archivo}.");
+    }
+
+    return $texto;
 }
