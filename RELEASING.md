@@ -56,14 +56,16 @@ verlos y falla sin crear nada.
 2. En GitHub › Actions › **Release** › **Run workflow**, con «Use workflow from» en `main`, escriba la versión sin la
    `v` (`X.Y.Z`). El flujo toma el commit de `main` de ese momento (el que muestra la ejecución): si alguien pushea a
    `main` mientras corre, se etiqueta igual el commit que se probó.
-3. El job `verify` comprueba, antes de pedir la aprobación, que la versión tenga la forma `X.Y.Z`, que la etiqueta
-   `vX.Y.Z` todavía no exista, que el CHANGELOG tenga el título con una fecha que exista y una sección no vacía
-   (`php tools/release-notes.php --verificar X.Y.Z`) y que la versión sea `ClienteEnrolamiento::VERSION`. Después
-   corre en PHP 8.5 lo mismo que el job `test` de la integración continua: `composer validate --strict`, el contrato
-   en formato canónico, el catálogo con `catalog-v1.1`, `composer generate:check`, `composer test` con los vectores
-   `vectors-v3`,
-   `composer lint:readme` y `composer stan`. Las notas (la sección de la versión en el CHANGELOG, sin
-   su título: `php tools/release-notes.php X.Y.Z`) las saca antes de instalar nada. Este job no ve ningún secreto.
+3. Antes de pedir la aprobación, tres jobs sin secretos comprueban el commit. `checks` (**Release checks**): que la
+   versión tenga la forma `X.Y.Z`, que la etiqueta `vX.Y.Z` todavía no exista, que el CHANGELOG tenga el título con
+   una fecha que exista y una sección no vacía (`php tools/release-notes.php --verificar X.Y.Z`) y que la versión sea
+   `ClienteEnrolamiento::VERSION`; saca las notas (la sección de la versión en el CHANGELOG, sin su título:
+   `php tools/release-notes.php X.Y.Z`) sin instalar nada. `suite` (**Suite / Verify**) corre sobre ese commit, en PHP
+   8.5, el mismo flujo que el job `test` de la integración continua (`.github/workflows/verify.yml`):
+   `composer validate --strict`, el contrato en formato canónico, el catálogo con `catalog-v1.1`,
+   `composer generate:check`, `composer test` con los vectores `vectors-v3`, `composer lint:readme` y `composer stan`.
+   `verify` (**Verify the commit to tag**) comprueba que la suite probó ese commit y le pasa el commit y las notas a
+   `tag`.
 4. El job `tag` **espera la aprobación** del environment `release`: el revisor la da en la ejecución del flujo, en
    GitHub › Actions › **Review deployments**. Antes de aprobar, revise que el commit de la ejecución sea el que quiere
    publicar y que `verify` esté en verde. Rechazar no crea nada. Aprobado, el job no baja el repositorio ni corre su
@@ -149,8 +151,8 @@ nueva se prueba en la próxima publicación: si el job `tag` falla en ese mismo 
 
 ## Cuando algo sale mal
 
-**Si falla `verify`, o el revisor rechaza la aprobación.** No se creó nada. Corrija en `main` si hace falta y vuelva a
-correr el flujo.
+**Si falla `checks`, `suite` o `verify`, o el revisor rechaza la aprobación.** No se creó nada. Corrija en `main` si
+hace falta y vuelva a correr el flujo.
 
 **Si nadie aprueba.** El job `tag` espera hasta 30 días y después la ejecución termina sin crear nada. Vuelva a correr
 el flujo.

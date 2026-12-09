@@ -7,9 +7,11 @@ name: Release
 # repositorio, por el webhook de su integración con GitHub. Por eso la aprobación humana es la creación de la etiqueta,
 # y la etiqueta solo la crea este flujo:
 #
-# - `verify` comprueba, sobre el commit exacto que se va a etiquetar, todo lo que comprueba la integración continua,
-#   más que la versión sea ClienteEnrolamiento::VERSION y tenga su título con fecha en CHANGELOG.md. No ve ningún
-#   secreto: corre el código del repositorio y las dependencias que Composer resuelve en el momento.
+# - `checks`, `suite` y `verify` comprueban el commit exacto que se va a etiquetar. `checks`, antes de probar nada: la
+#   forma de la versión, la rama, que la etiqueta no exista, el título con fecha en CHANGELOG.md y que la versión sea
+#   ClienteEnrolamiento::VERSION; fija el commit y las notas sin instalar dependencias. `suite` corre sobre ese commit
+#   la suite de la integración continua en PHP 8.5 (verify.yml, el mismo flujo que llama ci.yml). `verify` comprueba
+#   que la suite probó ese commit y entrega el commit y las notas a `tag`. Ninguno ve un secreto.
 # - `tag` corre en el environment `release` y espera a un revisor obligatorio. No baja el repositorio ni corre su
 #   código: con la clave privada de la GitHub App (secreto del environment) pide un token de instalación de corta
 #   vida, crea con él la etiqueta anotada sobre el commit que `verify` probó y deja el borrador con la sección del
@@ -37,10 +39,10 @@ env:
   COMPOSER_NO_INTERACTION: '1'
 
 jobs:
-  verify:
-    name: Verify the commit to tag
+  checks:
+    name: Release checks
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     outputs:
       sha: ${{ steps.commit.outputs.sha }}
       notas: ${{ steps.notas.outputs.notas }}
@@ -95,8 +97,8 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
         run: php tools/release-notes.php --verificar "$VERSION"
-      # Antes de setup-node y de `composer update`: las dos salidas del job (el commit y las notas) quedan fijadas
-      # antes de que corran Node y las dependencias que Composer resuelve.
+      # Este job no instala dependencias ni corre Node: las dos salidas (el commit y las notas) no dependen de lo que
+      # Composer resuelva.
       - name: Notes from the CHANGELOG section of the version
         id: notas
         env:
@@ -109,55 +111,48 @@ jobs:
             cat "$RUNNER_TEMP/notas.md"
             echo "$delimitador"
           } >> "$GITHUB_OUTPUT"
-      # Fijados como en la CI.
-      - name: Conformance vectors (vectors-v3)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: enrolamiento/sdk-conformance
-          ref: vectors-v3
-          path: sdk-conformance
-          persist-credentials: false
-      - name: Catalog script (catalog-v1.1)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: enrolamiento/sdk-conformance
-          ref: catalog-v1.1
-          path: sdk-conformance-catalog
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-      # Sin composer.lock (es una librería): `composer update`, como la CI. `composer install` haría lo mismo, con un
-      # aviso.
-      - name: Install dependencies
-        run: composer update --no-progress --prefer-dist
+      # Solo el autoload de Composer, sin bajar dependencias: la clase se carga desde src/.
       - name: The version is ClienteEnrolamiento::VERSION
         env:
           VERSION: ${{ inputs.version }}
         run: |
+          composer dump-autoload --no-interaction
           sdk="$(php -r 'require "vendor/autoload.php"; echo Enrolamiento\ClienteEnrolamiento::VERSION;')"
           if [ "$sdk" != "$VERSION" ]; then
             echo "::error::La versión $VERSION no es ClienteEnrolamiento::VERSION ($sdk, src/ClienteEnrolamiento.php)."
             exit 1
           fi
-      - name: Validate composer.json
-        run: composer validate --strict
-      - name: Contract in canonical format
-        run: php tools/pull-contract.php --from contract/openapi.json && git diff --exit-code contract/openapi.json
-      - name: Catalog matches the contract
-        run: composer catalog && git diff --exit-code contract/catalog.json
+
+  # La suite de la integración continua (verify.yml) en PHP 8.5, con el análisis estático, sobre el commit de `checks`.
+  suite:
+    name: Suite
+    needs: checks
+    uses: ./.github/workflows/verify.yml
+    with:
+      php: '8.5'
+      stan: true
+      ref: ${{ needs.checks.outputs.sha }}
+
+  # `tag` depende solo de este job: llega a él solo si `checks` y `suite` pasaron, y con el commit que la suite probó.
+  verify:
+    name: Verify the commit to tag
+    needs: [checks, suite]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ needs.checks.outputs.sha }}
+      notas: ${{ needs.checks.outputs.notas }}
+    steps:
+      - name: The suite tested the commit to tag
         env:
-          ENROLAMIENTO_CONFORMANCE: ${{ github.workspace }}/sdk-conformance-catalog
-      - name: Generated code matches the catalog
-        run: composer generate:check
-      - name: Tests (unit and conformance)
-        run: composer test
-        env:
-          ENROLAMIENTO_VECTORES: ${{ github.workspace }}/sdk-conformance/vectors
-      - name: README code blocks pass php -l
-        run: composer lint:readme
-      - name: Static analysis
-        run: composer stan
+          SHA: ${{ needs.checks.outputs.sha }}
+          SHA_SUITE: ${{ needs.suite.outputs.sha }}
+        run: |
+          if [ -z "$SHA" ] || [ "$SHA" != "$SHA_SUITE" ]; then
+            echo "::error::La suite probó $SHA_SUITE y no el commit a etiquetar ($SHA)."
+            exit 1
+          fi
+          echo "Probado: $SHA"
 
   tag:
     name: Tag and draft the release
