@@ -141,14 +141,12 @@ de 12 tras un par, y cae en el último dígito del bajo, que `strcspn` pasa igua
 
 Las pruebas de conformidad (`tests/Conformance/`) leen los vectores de
 [enrolamiento/sdk-conformance](https://github.com/enrolamiento/sdk-conformance) desde la carpeta `vectors` que
-indique la variable `ENROLAMIENTO_VECTORES`. La integración continua y `release.yml` los toma fijados, por ahora y
-de forma **provisoria**, al commit `a34c49a` de `main` de `sdk-conformance` (el formato 2 y los casos de U1, U2, U4 y
-U5); pasan a la etiqueta `vectors-v3`, que suma los casos de U3, cuando exista. Este SDK ya cumple U3: los casos de
-`vectors-v3` pasan contra un checkout local que los tenga.
+indique la variable `ENROLAMIENTO_VECTORES`. La integración continua y `release.yml` los toman fijados a la etiqueta
+`vectors-v3`.
 
 ```sh
 git clone https://github.com/enrolamiento/sdk-conformance ../sdk-conformance
-git -C ../sdk-conformance checkout a34c49a          # provisorio: vectors-v3 cuando exista
+git -C ../sdk-conformance checkout vectors-v3
 ENROLAMIENTO_VECTORES=$PWD/../sdk-conformance/vectors composer test
 ```
 
@@ -210,4 +208,4 @@ Enrolamiento. Dónde se cumple cada una:
 | 9 | **Sandbox** | `src/ClienteEnrolamiento.php` (`URL_DEL_SANDBOX`); pruebas en `tests/ConstantesTest.php` y, contra el sandbox de verdad, el grupo `sandbox` de `tests/Humo/HumoTest.php` (job `sandbox`, cada noche). El README lo enseña en «Probar sin cuenta» y «Probar su integración». |
 | 10 | **Publicación** | `.github/workflows/release.yml` y `RELEASING.md`: la etiqueta `vX.Y.Z` la crea solo ese flujo, con una GitHub App, tras la aprobación del environment protegido `release`; una regla de etiquetas de versión impide crearlas a cualquier otro. Packagist publica cada etiqueta, y el flujo deja un borrador de GitHub Release con la sección del `CHANGELOG.md` (`tools/release-notes.php`, probado en `tests/ReleaseNotesTest.php`). `tests/package/` y el job `package` prueban lo que Composer instalaría. |
 | 11 | **Versión del contrato** | `src/ClienteEnrolamiento.php` (`VERSION`, y `User-Agent: enrolamiento-php/<VERSION>`), `src/Generated/Contrato.php` (`VERSION_DEL_CONTRATO`, generado) y `tools/generate.php` (`--check`); pruebas en `tests/ConstantesTest.php` y `tests/GeneradorTest.php`. La integración continua falla si regenerar el catálogo o el código da diff. |
-| 12 | **Conformidad** | `tests/Conformance/` (`Vectores.php` carga los archivos de `ENROLAMIENTO_VECTORES`): `webhooks.json`, `ambiente.json`, `parametros.json`, `errores.json` y `reintentos.json` (formato 2), y `utf8-corpus.json` (`Utf8CorpusVectoresTest.php`), fijados en la integración continua al commit `a34c49a` de `sdk-conformance`, de forma provisoria hasta `vectors-v3`. |
+| 12 | **Conformidad** | `tests/Conformance/` (`Vectores.php` carga los archivos de `ENROLAMIENTO_VECTORES`): `webhooks.json`, `ambiente.json`, `parametros.json`, `errores.json` y `reintentos.json` (formato 2), y `utf8-corpus.json` (`Utf8CorpusVectoresTest.php`), fijados en la integración continua a la etiqueta `vectors-v3`. |
