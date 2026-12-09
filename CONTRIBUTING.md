@@ -93,6 +93,9 @@ junto con las dependencias de Composer (`.github/dependabot.yml`). Los jobs:
 - `windows` (PHP 8.1 y 8.5): `composer update`, las suites `unit` y `conformance`, y `tests/package`. Sin Prism ni
   Node: usa el `contract/catalog.json` commiteado.
 
+`.github/workflows/mutation.yml` corre Infection sobre la lectura de UTF-8 y de JSON, solo en los pull requests que la
+tocan (abajo, «Mutation testing»).
+
 `.github/workflows/release.yml` publica una versión: se corre a mano y crea la etiqueta tras una aprobación. Cómo se
 usa está en [RELEASING.md](RELEASING.md).
 
@@ -119,23 +122,39 @@ sembrado) y `tests/JsonRendimientoTest.php` (10 MB, también sin JIT y con `pcre
 
 ### Mutation testing
 
-`infection.json5.dist` corre [Infection](https://infection.github.io/) sobre `src/Interno/`, con un umbral de MSI del
-90 %. No corre en la integración continua: se corre a mano al cambiar el decodificador o el escáner, con el filtro del
-archivo, y el resultado va en el commit. Infection no está en `composer.json` (sus dependencias cambiarían lo que
-resuelve `composer update` en cada versión de PHP): instálelo aparte y córralo con un driver de cobertura (PCOV o
-Xdebug) y con `ENROLAMIENTO_VECTORES` (el corpus está en la suite `conformance`):
+`infection.json5.dist` corre [Infection](https://infection.github.io/) sobre `src/Interno/Utf8.php` y
+`src/Interno/Json.php`, y solo sobre ellos, sin las pruebas del grupo `rendimiento`. El umbral que corta es un MSI de
+90 % (`minMsi`), y el mismo para el código cubierto (`minCoveredMsi`); por debajo, Infection sale con un código
+distinto de 0.
+
+**Cuándo corre.** `.github/workflows/mutation.yml` (PHP 8.5, PCOV) corre en cada pull request que toca uno de esos dos
+archivos, sus pruebas, `phpunit.xml.dist`, `infection.json5.dist`, `tools/infection/` o el propio workflow; no corre
+en los demás ni de noche. También se corre a mano desde Actions, con el input `umbral` (un entero de 0 a 100, 90 por
+defecto) en lugar de los dos umbrales de la configuración. El MSI y los mutantes que sobreviven quedan en el resumen
+del job.
+
+**En local.** Infection no está en el `composer.json` del paquete (sus dependencias cambiarían lo que resuelve
+`composer update` en cada versión de PHP): tiene su propio proyecto en `tools/infection/`, con `composer.lock`
+commiteado y la versión fija. Pide PHP 8.3 o posterior (el SDK, 8.1), un driver de cobertura (PCOV o Xdebug) y
+`ENROLAMIENTO_VECTORES`, porque el corpus de UTF-8 está en la suite `conformance`:
 
 ```sh
-composer require --working-dir=/tmp/infection infection/infection
-php /tmp/infection/vendor/bin/infection --configuration=infection.json5.dist --filter=src/Interno/Utf8.php
-php /tmp/infection/vendor/bin/infection --configuration=infection.json5.dist --filter=src/Interno/Json.php
+composer install
+composer install --working-dir=tools/infection
+ENROLAMIENTO_VECTORES=$PWD/../sdk-conformance/vectors tools/infection/vendor/bin/infection --threads=max
+ENROLAMIENTO_VECTORES=$PWD/../sdk-conformance/vectors tools/infection/vendor/bin/infection --filter=src/Interno/Json.php
 ```
 
-Los mutantes que sobreviven son equivalentes. En `Utf8.php`, cambian las condiciones de los atajos para las rachas de
-bytes inválidos (los desactivan o los aplican donde también son correctos), y la salida es la misma, solo más lenta.
-En `Json.php` (0.2.0: 121 mutantes, 3 sobreviven, MSI 97 %), dos aflojan el atajo (`\ud` sin mirar el dígito, o
-`d` o el dígito), que entonces recorre textos que no tiene que recorrer, sin cambiarlos; y uno salta 11 bytes en vez
-de 12 tras un par, y cae en el último dígito del bajo, que `strcspn` pasa igual.
+El resumen queda en `.infection/summary.log` (y en `.infection/summary.json`) y el detalle de los mutantes que
+sobreviven, en `.infection/infection.log`; `.infection/` no se commitea. Subir la versión de Infection es cambiar
+`tools/infection/composer.json` y correr `composer update --working-dir=tools/infection`.
+
+Los mutantes que sobreviven son equivalentes (0.2.0: 277 mutantes, 14 sobreviven, MSI 94,95 %). En `Utf8.php`, 11
+cambian las condiciones de los atajos para las rachas de bytes inválidos (los desactivan o los aplican donde también
+son correctos), y la salida es la misma, solo más lenta. En `Json.php`, dos aflojan el atajo (`\ud` sin mirar el
+dígito, o `d` o el dígito), que entonces recorre textos que no tiene que recorrer, sin cambiarlos; y uno salta 11 bytes
+en vez de 12 tras un par, y cae en el último dígito del bajo, que `strcspn` pasa igual. Los mutantes que no terminan
+(un bucle que ya no avanza) cuentan como detectados por el `timeout` de 30 segundos.
 
 ## Los vectores de conformidad
 
