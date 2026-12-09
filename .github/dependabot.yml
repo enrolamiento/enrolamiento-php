@@ -11,6 +11,14 @@ updates:
       dev:
         dependency-type: development
 
+  # Infection, para el mutation testing (mutation.yml): versión exacta en tools/infection/composer.json, con su
+  # composer.lock. Una subida corre la puerta de mutación, porque el pull request toca tools/infection/.
+  - package-ecosystem: composer
+    directory: /tools/infection
+    schedule:
+      interval: weekly
+      day: monday
+
   # ci.yml y release.yml fijan las acciones por SHA con un comentario con su etiqueta (`# v7.0.1`):
   # Dependabot actualiza el SHA y el comentario juntos.
   - package-ecosystem: github-actions
