@@ -1,0 +1,55 @@
+name: Publish drafts
+
+# Publica el borrador de GitHub Release que deja release.yml cuando Packagist ya publicó su versión: para cada
+# borrador `vX.Y.Z` (etiqueta y título), si https://repo.packagist.org/p2/enrolamiento/enrolamiento.json lista
+# `vX.Y.Z` y la etiqueta existe, `gh release edit --draft=false`; si no, lo deja para la hora siguiente. Sin
+# borradores, termina sin hacer nada. Lo decide tools/publicar-borradores.php (pruebas en
+# tests/PublicarBorradoresTest.php). No crea etiquetas ni ve secretos: solo el GITHUB_TOKEN, que puede editar releases.
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Una corrida a la vez; la siguiente espera.
+concurrency:
+  group: publicar-borradores
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish drafts already on Packagist
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          coverage: none
+          tools: none
+      # Packagist y las etiquetas se consultan solo si hay borradores: sin ellos, ninguna llamada de más.
+      - name: Publish the drafts whose version is on Packagist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,name,isDraft \
+            > "$RUNNER_TEMP/releases.json"
+          if [ "$(jq '[.[] | select(.isDraft)] | length' "$RUNNER_TEMP/releases.json")" -eq 0 ]; then
+            echo 'No hay borradores.'
+            exit 0
+          fi
+          curl --fail --silent --show-error --location --retry 3 \
+            https://repo.packagist.org/p2/enrolamiento/enrolamiento.json -o "$RUNNER_TEMP/packagist.json"
+          git ls-remote --tags --refs "https://github.com/$GITHUB_REPOSITORY.git" > "$RUNNER_TEMP/etiquetas.txt"
+          php tools/publicar-borradores.php \
+            "$RUNNER_TEMP/releases.json" "$RUNNER_TEMP/packagist.json" "$RUNNER_TEMP/etiquetas.txt" \
+            > "$RUNNER_TEMP/publicar.txt"
+          while IFS= read -r etiqueta; do
+            gh release edit "$etiqueta" --repo "$GITHUB_REPOSITORY" --verify-tag --draft=false
+            echo "::notice::Publicado el GitHub Release $etiqueta."
+          done < "$RUNNER_TEMP/publicar.txt"
