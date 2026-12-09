@@ -96,8 +96,11 @@ junto con las dependencias de Composer (`.github/dependabot.yml`). Los jobs:
 `.github/workflows/mutation.yml` corre Infection sobre la lectura de UTF-8 y de JSON, solo en los pull requests que la
 tocan (abajo, «Mutation testing»).
 
-`.github/workflows/release.yml` publica una versión: se corre a mano y crea la etiqueta tras una aprobación. Cómo se
-usa está en [RELEASING.md](RELEASING.md).
+`.github/workflows/release.yml` publica una versión: se corre a mano y crea la etiqueta tras una aprobación.
+`.github/workflows/publicar-borradores.yml` publica cada hora el borrador de GitHub Release de una versión que
+Packagist ya lista (`tools/publicar-borradores.php`, probado en `tests/PublicarBorradoresTest.php`), y
+`.github/workflows/probar-app.yml` prueba la clave de la App del release sin crear nada. Cómo se usan está en
+[RELEASING.md](RELEASING.md).
 
 ## La lectura de UTF-8 y de JSON
 

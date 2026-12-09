@@ -80,8 +80,13 @@ verlos y falla sin crear nada.
 
    Si a los cinco minutos no aparece, la integración no avisó: en la página del paquete en packagist.org, con la
    cuenta `enrolabot`, use **Update** y revise el aviso de la integración.
-6. Publique el borrador de GitHub Release (Releases › el borrador › **Publish release**). Hasta entonces no es
-   público.
+6. El borrador de GitHub Release se publica solo: el flujo **Publish drafts**
+   (`.github/workflows/publicar-borradores.yml`) corre cada hora y publica cada borrador `vX.Y.Z` cuya versión ya lista
+   Packagist y cuya etiqueta existe (`tools/publicar-borradores.php`); los demás los deja para la hora siguiente. Para
+   no esperar, córralo a mano en GitHub › Actions › **Publish drafts** › **Run workflow**. Si falla, o el borrador sigue
+   sin publicar una hora después de que Packagist lista la versión, mire su ejecución (dice por qué deja cada borrador)
+   y publíquelo a mano: Releases › el borrador › **Publish release**, o `gh release edit vX.Y.Z --draft=false`. Hasta
+   entonces no es público.
 
 Una versión publicada no se cambia: ni la etiqueta ni lo que Packagist instaló. Si salió con un error, publique
 `X.Y.Z+1` con la corrección.
@@ -131,8 +136,16 @@ incluso de generar la clave nueva, suspenda la instalación de la App: en la org
 GitHub Apps › `enrolamiento-release` › **Configure** › **Suspend**. Suspendida, ninguna clave obtiene un token; para
 volver a publicar, **Unsuspend** en la misma página.
 
-La clave nueva se prueba en la próxima publicación: si el job `tag` falla en «Installation token of the release App»,
-no se creó nada (abajo).
+### Probar la clave sin publicar
+
+Después de guardar una clave nueva, pruébela con el flujo **Check the release App**
+(`.github/workflows/probar-app.yml`): GitHub › Actions › **Check the release App** › **Run workflow**, sobre `main`.
+Espera la aprobación del environment `release`, como una publicación, y pide un token de instalación igual que el job
+`tag`: con la misma acción y las mismas entradas. Comprueba que el token alcanza a este repositorio, y a ningún otro,
+con `contents: write`; no crea ni borra nada, y no baja el repositorio (no hay etiqueta de prueba: en este repositorio
+una etiqueta es una publicación). Si falla en «Installation token of the release App», la clave, la variable
+`RELEASE_APP_CLIENT_ID` o la instalación de la App están mal; corríjalas y vuelva a correrlo. Si no lo corre, la clave
+nueva se prueba en la próxima publicación: si el job `tag` falla en ese mismo paso, no se creó nada (abajo).
 
 ## Cuando algo sale mal
 
