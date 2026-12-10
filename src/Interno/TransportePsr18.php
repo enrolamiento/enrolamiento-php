@@ -42,8 +42,13 @@ final class TransportePsr18 implements Transporte
         try {
             $pedido = $this->fabricaDePedidos->createRequest($metodo, $url);
             foreach ($cabeceras as $nombre => $valor) {
-                // La Authorization se revela aquí, en el último momento.
-                $pedido = $pedido->withHeader($nombre, $valor instanceof Secreto ? $valor->revelar() : $valor);
+                // La Authorization se revela aquí, en el último momento. El valor va en Latin-1 (`ñ` es el byte F1,
+                // guía 11): PSR-7 guarda los bytes de una cabecera tal cual (Nyholm y Guzzle aceptan
+                // 80–FF) y los clientes los escriben sin convertir, así que el byte llega como se le pasa.
+                $pedido = $pedido->withHeader(
+                    $nombre,
+                    Latin1::desdeUtf8($valor instanceof Secreto ? $valor->revelar() : $valor),
+                );
             }
             if ($cuerpo !== null) {
                 $pedido = $pedido->withBody($this->fabricaDeFlujos->createStream($cuerpo));

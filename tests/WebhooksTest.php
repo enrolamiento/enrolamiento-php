@@ -380,6 +380,12 @@ final class WebhooksTest extends TestCase
             'evento que no es texto' => ['{"evento":7}'],
             'evento null' => ['{"evento":null}'],
             'objeto vacío' => ['{}'],
+            'dos BOM' => ["\xEF\xBB\xBF\xEF\xBB\xBF{\"evento\":\"prueba\"}"],
+            'blanco antes del BOM' => [" \xEF\xBB\xBF{\"evento\":\"prueba\"}"],
+            'un BOM cortado' => ["\xEF\xBB{\"evento\":\"prueba\"}"],
+            'un surrogate escapado sin pareja' => ['{"evento":"prueba","nota":"\\ud800"}'],
+            'un surrogate sin pareja en una clave repetida que pierde' => ['{"evento":"prueba","\\udc00":1,"\\udc00":2}'],
+            'NaN' => ['{"evento":"prueba","n":NaN}'],
         ];
     }
 
@@ -392,6 +398,31 @@ final class WebhooksTest extends TestCase
         $this->expectExceptionMessage('El cuerpo verificado');
 
         Webhooks::verificar($cuerpo, $cabeceras, self::opciones());
+    }
+
+    public function testUnCuerpoConBomFirmadoConElBomSeLeeSinEl(): void
+    {
+        $cuerpo = "\xEF\xBB\xBF{\"evento\":\"prueba\"}";
+        $cabeceras = ['X-Enrolamiento-Fecha' => self::FECHA, 'X-Enrolamiento-Firma' => self::firma(self::SECRETO, self::FECHA, $cuerpo)];
+
+        self::assertSame(['evento' => 'prueba'], Webhooks::verificar($cuerpo, $cabeceras, self::opciones()));
+    }
+
+    public function testLaFirmaCubreElBom(): void
+    {
+        $sinBom = '{"evento":"prueba"}';
+        $conBom = "\xEF\xBB\xBF" . $sinBom;
+        $firmaSinBom = ['X-Enrolamiento-Fecha' => self::FECHA, 'X-Enrolamiento-Firma' => self::firma(self::SECRETO, self::FECHA, $sinBom)];
+        $firmaConBom = ['X-Enrolamiento-Fecha' => self::FECHA, 'X-Enrolamiento-Firma' => self::firma(self::SECRETO, self::FECHA, $conBom)];
+
+        foreach ([[$conBom, $firmaSinBom], [$sinBom, $firmaConBom]] as [$cuerpo, $cabeceras]) {
+            try {
+                Webhooks::verificar($cuerpo, $cabeceras, self::opciones());
+                self::fail('verificar() aceptó un cuerpo firmado con otros bytes.');
+            } catch (ErrorDeFirma $error) {
+                self::assertStringContainsString('no corresponde', $error->getMessage());
+            }
+        }
     }
 
     /**

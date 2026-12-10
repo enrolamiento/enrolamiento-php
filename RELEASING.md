@@ -63,7 +63,7 @@ verlos y falla sin crear nada.
    `php tools/release-notes.php X.Y.Z`) sin instalar nada. `suite` (**Suite / Verify**) corre sobre ese commit, en PHP
    8.5, el mismo flujo que el job `test` de la integración continua (`.github/workflows/verify.yml`):
    `composer validate --strict`, el contrato en formato canónico, el catálogo con `catalog-v1.1`,
-   `composer generate:check`, `composer test` con los vectores `vectors-v3`, `composer lint:readme` y `composer stan`.
+   `composer generate:check`, `composer test` con los vectores `vectors-v4`, `composer lint:readme` y `composer stan`.
    `verify` (**Verify the commit to tag**) comprueba que la suite probó ese commit y le pasa el commit y las notas a
    `tag`.
 4. El job `tag` **espera la aprobación** del environment `release`: el revisor la da en la ejecución del flujo, en

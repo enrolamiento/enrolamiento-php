@@ -11,9 +11,11 @@ use Enrolamiento\Generated\Operaciones;
  * Lee un archivo de vectores de `enrolamiento/sdk-conformance` desde la carpeta de la variable
  * `ENROLAMIENTO_VECTORES` (README de sdk-conformance, «Cómo se leen los vectores»).
  *
- * Entiende el formato 1 de todos los archivos y el formato 2 de `errores.json` y `reintentos.json` (una respuesta
- * trae `cuerpo` o `cuerpoBase64`, exactamente uno; un reintento puede traer `esperado.datos`), y el corpus de UTF-8
- * (`utf8-corpus.json`). Rechaza una `version` que no conoce y toda clave que no conoce, en el caso, en `entrada`, en
+ * Entiende el formato 1 de todos los archivos; el formato 2 de `errores.json` y `reintentos.json` (una respuesta
+ * trae `cuerpo` o `cuerpoBase64`, exactamente uno; un reintento puede traer `esperado.datos`); el formato 3 de
+ * `reintentos.json` (`esperado.sinDatos`, desde `vectors-v4`); el formato 2 de `parametros.json` (las `cabeceras` de
+ * `opcionesDelCliente` y `opcionesDeLlamada`, `esperado.queryCodificada` y `esperado.userAgentDelIntegrador`, desde
+ * `vectors-v4`), y el corpus de UTF-8 (`utf8-corpus.json`). Rechaza una `version` que no conoce y toda clave que no conoce, en el caso, en `entrada`, en
  * `esperado` y en cada respuesta simulada: un harness que ignorara `cuerpoBase64` correría el caso con el cuerpo
  * vacío y pasaría sin probar nada. Las pruebas de esta lectura están en `tests/FormatoDeVectoresTest.php`.
  *
@@ -24,13 +26,13 @@ final class Vectores
 {
     private const VARIABLE = 'ENROLAMIENTO_VECTORES';
 
-    /** Los archivos de casos y las versiones de su formato que este harness entiende. El formato 2 amplía el 1. */
+    /** Los archivos de casos y las versiones de su formato que este harness entiende. Cada formato amplía el anterior. */
     public const VERSIONES_CONOCIDAS = [
         'webhooks' => [1],
         'ambiente' => [1],
-        'parametros' => [1],
+        'parametros' => [1, 2],
         'errores' => [1, 2],
-        'reintentos' => [1, 2],
+        'reintentos' => [1, 2, 3],
     ];
 
     /** Las versiones del corpus de UTF-8 (`utf8-corpus.json`) que este harness entiende. */
@@ -190,12 +192,19 @@ final class Vectores
 
     /**
      * Llama la operación `$operacionId` de un vector por su método público: `grupo` y `nombre` del catálogo, en
-     * camelCase (guía 1: `caf_v1_anulacion_masiva_anular` es `$cliente->caf->anulacionMasivaAnular()`).
+     * camelCase (guía 1: `caf_v1_anulacion_masiva_anular` es `$cliente->caf->anulacionMasivaAnular()`). Los `params`
+     * van con los nombres del catálogo, que son los de PHP: un parámetro de cabecera va por su clave de `enCabecera`
+     * (`consultarSii`), sin traducir (guía 12).
      *
      * @param array<array-key, mixed> $params
+     * @param array<array-key, mixed> $opciones Las de la llamada (`cabeceras`).
      */
-    public static function llamarPorElMetodo(ClienteEnrolamiento $cliente, string $operacionId, array $params): mixed
-    {
+    public static function llamarPorElMetodo(
+        ClienteEnrolamiento $cliente,
+        string $operacionId,
+        array $params,
+        array $opciones = [],
+    ): mixed {
         $operacion = Operaciones::todas()[$operacionId] ?? throw new \RuntimeException(sprintf(
             'El vector nombra la operación «%s», que el catálogo no tiene.',
             $operacionId,
@@ -209,7 +218,7 @@ final class Vectores
             throw new \RuntimeException(sprintf('No hay un método público para «%s».', $operacionId));
         }
 
-        return $metodo($params);
+        return $metodo($params, $opciones);
     }
 
     /** `anulacion_masiva.anular` → `anulacionMasivaAnular`. */
@@ -246,11 +255,28 @@ final class Vectores
                 break;
             case 'ambiente':
             case 'parametros':
-                $entrada = self::comprobarClaves("{$donde}, entrada", $caso['entrada'], [...self::LLAMADA, 'ambienteDelCliente']);
+                // El formato 2 de parametros.json (vectors-v4) suma las cabeceras de las opciones, la query codificada y
+                // el User-Agent del integrador.
+                $formato2 = $archivo === 'parametros' && $version >= 2;
+                $opciones = $formato2 ? ['opcionesDelCliente', 'opcionesDeLlamada'] : [];
+                $entrada = self::comprobarClaves("{$donde}, entrada", $caso['entrada'], [...self::LLAMADA, 'ambienteDelCliente'], $opciones);
+                foreach ($opciones as $clave) {
+                    if (array_key_exists($clave, $entrada)) {
+                        self::comprobarOpciones("{$donde}, {$clave}", $entrada[$clave]);
+                    }
+                }
                 $envia = is_array($esperado) && ($esperado['envia'] ?? null) === true;
+                $extras = $formato2 ? ['queryCodificada', 'userAgentDelIntegrador'] : [];
                 $esperado = $envia
-                    ? self::comprobarClaves("{$donde}, esperado", $esperado, ['envia', 'metodoHttp', 'ruta', 'query', 'cuerpo'], ['cabeceras'])
+                    ? self::comprobarClaves("{$donde}, esperado", $esperado, ['envia', 'metodoHttp', 'ruta', 'query', 'cuerpo'], ['cabeceras', ...$extras])
                     : self::comprobarClaves("{$donde}, esperado", $esperado, ['envia', 'error'], ['sugerencia']);
+                if (array_key_exists('queryCodificada', $esperado)) {
+                    self::comprobarTextos("{$donde}, queryCodificada", $esperado['queryCodificada'], false);
+                }
+                if (array_key_exists('userAgentDelIntegrador', $esperado)
+                    && $esperado['userAgentDelIntegrador'] !== null && !is_string($esperado['userAgentDelIntegrador'])) {
+                    throw new \RuntimeException(sprintf('%s: «userAgentDelIntegrador» no es un texto ni null.', $donde));
+                }
                 break;
             case 'errores':
                 $entrada = self::comprobarClaves("{$donde}, entrada", $caso['entrada'], [...self::LLAMADA, 'respuesta']);
@@ -267,10 +293,45 @@ final class Vectores
                 foreach ($entrada['respuestas'] as $i => $respuesta) {
                     self::comprobarRespuesta(sprintf('%s, respuesta %d', $donde, $i + 1), $respuesta, $version);
                 }
-                $esperado = self::comprobarClaves("{$donde}, esperado", $esperado, ['intentos'], $version === 1 ? ['lanza'] : ['lanza', 'datos']);
+                $esperado = self::comprobarClaves("{$donde}, esperado", $esperado, ['intentos'], match ($version) {
+                    1 => ['lanza'],
+                    2 => ['lanza', 'datos'],
+                    default => ['lanza', 'datos', 'sinDatos'],
+                });
+                // Formato 3: `sinDatos` es `true`, y nunca junto a `datos` ni a `lanza`.
+                if (array_key_exists('sinDatos', $esperado)) {
+                    if ($esperado['sinDatos'] !== true) {
+                        throw new \RuntimeException(sprintf('%s: «sinDatos» tiene que ser true.', $donde));
+                    }
+                    if (array_key_exists('datos', $esperado) || array_key_exists('lanza', $esperado)) {
+                        throw new \RuntimeException(sprintf('%s: «sinDatos» no va con «datos» ni con «lanza».', $donde));
+                    }
+                }
         }
 
         return ['nombre' => $caso['nombre'], 'entrada' => $entrada, 'esperado' => $esperado];
+    }
+
+    /**
+     * Las opciones de un caso de envío (formato 2 de `parametros.json`): solo `cabeceras`, de nombre a texto o `null`.
+     */
+    private static function comprobarOpciones(string $donde, mixed $opciones): void
+    {
+        $opciones = self::comprobarClaves($donde, $opciones, ['cabeceras']);
+        self::comprobarTextos("{$donde}, cabeceras", $opciones['cabeceras'], true);
+    }
+
+    /** `$objeto` es un objeto JSON de nombre a texto (o a `null`, con `$conNull`); si no, lanza. */
+    private static function comprobarTextos(string $donde, mixed $objeto, bool $conNull): void
+    {
+        if (!is_array($objeto) || ($objeto !== [] && array_is_list($objeto))) {
+            throw new \RuntimeException(sprintf('%s: no es un objeto.', $donde));
+        }
+        foreach ($objeto as $valor) {
+            if (!is_string($valor) && !($conNull && $valor === null)) {
+                throw new \RuntimeException(sprintf('%s: no es un objeto de nombre a texto%s.', $donde, $conNull ? ' o null' : ''));
+            }
+        }
     }
 
     /**

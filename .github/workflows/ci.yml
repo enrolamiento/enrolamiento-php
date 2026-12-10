@@ -46,11 +46,11 @@ jobs:
           extensions: curl, json
           coverage: none
           tools: composer:v2
-      - name: Conformance vectors (vectors-v3)
+      - name: Conformance vectors (vectors-v4)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: enrolamiento/sdk-conformance
-          ref: vectors-v3
+          ref: vectors-v4
           path: sdk-conformance
           persist-credentials: false
       # Lo más viejo que composer.json admite: psr/http-message 1.1, PHPUnit 10.5 y los pisos de las demás.
@@ -85,11 +85,11 @@ jobs:
       - name: ext-mbstring is not loaded
         run: |
           php -r 'exit(extension_loaded("mbstring") || function_exists("mb_strlen") ? 1 : 0);'
-      - name: Conformance vectors (vectors-v3)
+      - name: Conformance vectors (vectors-v4)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: enrolamiento/sdk-conformance
-          ref: vectors-v3
+          ref: vectors-v4
           path: sdk-conformance
           persist-credentials: false
       # PHPUnit, que es de desarrollo, pide ext-mbstring; el SDK no.
@@ -235,11 +235,11 @@ jobs:
           extensions: curl, json
           coverage: none
           tools: composer:v2
-      - name: Conformance vectors (vectors-v3)
+      - name: Conformance vectors (vectors-v4)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: enrolamiento/sdk-conformance
-          ref: vectors-v3
+          ref: vectors-v4
           path: sdk-conformance
           persist-credentials: false
       - name: Install dependencies

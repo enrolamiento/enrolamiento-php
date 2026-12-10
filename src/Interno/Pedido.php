@@ -121,7 +121,8 @@ final class Pedido
     }
 
     /**
-     * El `ambiente` del pedido: el de la llamada o, si no viene, el del cliente (guía 2).
+     * El `ambiente` del pedido: el de la llamada o, si no viene, el del cliente (guía 2). `null` en la llamada es un
+     * `ambiente` ausente (guía 3, «Ausente y nulo»): se toma el del cliente.
      *
      * @param array<array-key,mixed> $params
      *
@@ -129,7 +130,7 @@ final class Pedido
      */
     private static function ambiente(Operacion $op, #[\SensitiveParameter] array $params, ?int $delCliente): ?int
     {
-        if (array_key_exists('ambiente', $params)) {
+        if (($params['ambiente'] ?? null) !== null) {
             return Validacion::ambiente($op->id, $params['ambiente']);
         }
         if ($delCliente !== null) {
@@ -150,7 +151,7 @@ final class Pedido
     }
 
     /**
-     * La ruta con sus parámetros codificados con `rawurlencode`.
+     * La ruta con sus parámetros codificados como `encodeURIComponent` de JavaScript (guía 3).
      *
      * @param array<array-key,mixed> $params
      */
@@ -169,7 +170,7 @@ final class Pedido
                 throw new ErrorDeConfiguracion(sprintf('%s: falta el parámetro de ruta `%s`.', $op->id, $nombre));
             }
             $texto = self::comoTexto($op, $nombre, $valor);
-            // rawurlencode deja los puntos, y `.` o `..` cambiarían el endpoint.
+            // La codificación deja los puntos, y `.` o `..` cambiarían el endpoint.
             if ($texto === '.' || $texto === '..') {
                 throw new ErrorDeConfiguracion(sprintf(
                     '%s: el parámetro de ruta `%s` no puede ser "." ni "..".',
@@ -177,14 +178,15 @@ final class Pedido
                     $nombre,
                 ));
             }
-            $ruta = str_replace('{' . $nombre . '}', rawurlencode($texto), $ruta);
+            $ruta = str_replace('{' . $nombre . '}', self::codificarEnRuta($texto), $ruta);
         }
 
         return $ruta;
     }
 
     /**
-     * La query codificada como formulario (`application/x-www-form-urlencoded`). Un `null` se omite.
+     * La query codificada como formulario (`application/x-www-form-urlencoded`), como `URLSearchParams` de Node
+     * (guía 3). Un `null` se omite: es un parámetro ausente.
      *
      * @param array<array-key,mixed> $params
      */
@@ -210,7 +212,7 @@ final class Pedido
 
         $partes = [];
         foreach ($query as $nombre => $valor) {
-            $partes[] = urlencode((string) $nombre) . '=' . urlencode($valor);
+            $partes[] = self::codificarEnQuery((string) $nombre) . '=' . self::codificarEnQuery($valor);
         }
 
         return implode('&', $partes);
@@ -247,9 +249,10 @@ final class Pedido
     }
 
     /**
-     * `Accept` y `User-Agent`, las `cabeceras` del cliente y luego las de la llamada (sin distinguir mayúsculas: la
-     * última gana), las de los parámetros y `Content-Type` si hay cuerpo. Una `Authorization` de las opciones se
-     * descarta: la pone el cliente.
+     * `Accept`, las `cabeceras` del cliente y luego las de la llamada (sin distinguir mayúsculas: la última gana), las
+     * de los parámetros (un `null` es un parámetro ausente), `User-Agent` y `Content-Type` si hay cuerpo. Una
+     * `Authorization` de las opciones se descarta: la pone el cliente. Un `User-Agent` de las opciones no reemplaza
+     * el del SDK: va detrás (guía 11).
      *
      * @param array<array-key,mixed> $params
      * @param array<array-key,mixed> $opciones
@@ -270,15 +273,16 @@ final class Pedido
             $porMinuscula[strtolower($nombre)] = [$nombre, $valor];
         };
         $poner('Accept', 'application/json');
-        $poner('User-Agent', 'enrolamiento-php/' . \Enrolamiento\ClienteEnrolamiento::VERSION);
         $deLaLlamada = isset($opciones['cabeceras']) ? Validacion::cabeceras($op->id, $opciones['cabeceras']) : [];
         foreach ([$delCliente, $deLaLlamada] as $extra) {
             foreach ($extra as $nombre => $valor) {
                 $poner($nombre, $valor);
             }
         }
+        // El de quien integra queda para ir detrás del del SDK.
+        $userAgentDelIntegrador = $porMinuscula['user-agent'][1] ?? null;
         foreach ($op->enCabecera as $nombre => $cabecera) {
-            if (!array_key_exists($nombre, $params)) {
+            if (($params[$nombre] ?? null) === null) {
                 continue;
             }
             $poner($cabecera, Validacion::valorDeCabecera(
@@ -288,6 +292,7 @@ final class Pedido
                 true,
             ));
         }
+        $poner('User-Agent', self::userAgent($userAgentDelIntegrador));
         if ($conCuerpo) {
             $poner('Content-Type', 'application/json');
         }
@@ -299,6 +304,37 @@ final class Pedido
         }
 
         return $cabeceras;
+    }
+
+    /**
+     * El `User-Agent` del pedido: el del SDK, siempre primero, y detrás, separado por un espacio, el de quien integra
+     * sin el espacio ni los tabuladores de los extremos. Si queda vacío, no se agrega nada (guía 11).
+     */
+    private static function userAgent(?string $delIntegrador): string
+    {
+        $propio = 'enrolamiento-php/' . \Enrolamiento\ClienteEnrolamiento::VERSION;
+        $agregado = trim($delIntegrador ?? '', " \t");
+
+        return $agregado === '' ? $propio : $propio . ' ' . $agregado;
+    }
+
+    /**
+     * Un texto de la ruta como `encodeURIComponent`: quedan las letras y los dígitos ASCII y `-_.!~*'()`; lo demás va
+     * como los `%XX` de sus bytes, en mayúsculas. `rawurlencode` codifica además `!*'()`.
+     */
+    private static function codificarEnRuta(#[\SensitiveParameter] string $texto): string
+    {
+        return strtr(rawurlencode($texto), ['%21' => '!', '%2A' => '*', '%27' => "'", '%28' => '(', '%29' => ')']);
+    }
+
+    /**
+     * Un nombre o un valor de la query como `URLSearchParams` de Node: quedan las letras y los dígitos ASCII y
+     * `*-._`, el espacio va como `+` y lo demás como los `%XX` de sus bytes, en mayúsculas. `urlencode` codifica
+     * además `*`.
+     */
+    private static function codificarEnQuery(#[\SensitiveParameter] string $texto): string
+    {
+        return str_replace('%2A', '*', urlencode($texto));
     }
 
     /** Un parámetro de ruta o de query como texto: solo textos, números finitos y booleanos. */

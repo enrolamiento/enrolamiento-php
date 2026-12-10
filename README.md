@@ -96,7 +96,8 @@ El cliente tiene un método por operación de la API, agrupados como en la
 
 Cada método recibe un solo arreglo con los nombres de campo de la API, sin traducir (`rut`, `tipoDocumento`, `Data`,
 `Contrasenna`, `referencia_externa`); las cabeceras van sin `X-` y en camelCase (`consultarSii`). Las claves que
-usted no pone no se envían. Un segundo arreglo, opcional, cambia `timeoutMs`, `maxReintentos` y `cabeceras` solo
+usted no pone no se envían, y una en `null` vale como no ponerla en la query, en una cabecera y en `ambiente`; en el
+cuerpo va como el `null` de JSON, y en la ruta falta. Un segundo arreglo, opcional, cambia `timeoutMs`, `maxReintentos` y `cabeceras` solo
 para esa llamada.
 
 **Una errata en una clave** (`ambiete`, `tipodocumento`) nunca se envía: el SDK la detecta siempre, al llamar, y
@@ -141,7 +142,7 @@ lo reconoce. Por eso el SDK:
 - acepta solo el **entero** `0` (homologación) o `1` (producción), y lanza `ErrorDeConfiguracion` ante cualquier otro
   valor, sin enviar el pedido. El texto `'0'` (lo que devuelven `getenv()` y `env()`), `0.0`, `false` y `true`
   también se rechazan: convierta con `(int)`;
-- toma el `ambiente` de la llamada o, si falta, el de las opciones del cliente;
+- toma el `ambiente` de la llamada o, si falta (o es `null`), el de las opciones del cliente;
 - no envía sin `ambiente` ninguna de las 15 operaciones que lo reciben (las de `caf` salvo `olvidarMemoria`,
   `certificaciones->v1->actualizarCasillasIntercambio`, `certificados->validar` y `empresas->permisos`): lanza
   `ErrorDeConfiguracion`;
@@ -385,7 +386,8 @@ Si `caf->reobtener` falla, la excepción sale del script y la revisión sigue pe
 
 `Webhooks::verificar($cuerpoCrudo, $cabeceras)` comprueba la firma de una entrega con el secreto de
 `ENROLAMIENTO_WEBHOOK_SECRETO` (**Mi cuenta › Webhooks**), o con el de la opción `secreto`, y devuelve su evento como
-arreglo; si no pasa, lanza `ErrorDeFirma`. Use el cuerpo crudo, tal como llegó, nunca uno ya decodificado; responda
+arreglo; si no pasa, lanza `ErrorDeFirma`. Use el cuerpo crudo, tal como llegó, nunca uno ya decodificado (la firma
+cubre sus bytes exactos, también un BOM inicial, que se ignora al leer el JSON); responda
 con un 2xx en menos de 10 segundos y deduplique por `$evento['id']`. La API puede sumar eventos: responda con un 2xx
 también a un `evento` que no conozca. Los eventos y sus campos están en la guía
 [Webhooks](https://developers.enrolamiento.cl/docs/webhooks/).
@@ -724,7 +726,8 @@ use Enrolamiento\ClienteEnrolamiento;
 echo 'enrolamiento-php ', ClienteEnrolamiento::VERSION, ', contrato ', ClienteEnrolamiento::VERSION_DEL_CONTRATO, "\n";
 ```
 
-Cada pedido lleva `User-Agent: enrolamiento-php/<VERSION>`. La documentación de la API, con la referencia de cada
+Cada pedido lleva `User-Agent: enrolamiento-php/<VERSION>`. Un `User-Agent` suyo en `cabeceras` no lo reemplaza:
+va detrás, separado por un espacio (`enrolamiento-php/<VERSION> mi-erp/2.3`). La documentación de la API, con la referencia de cada
 operación y las guías, está en https://developers.enrolamiento.cl.
 
 ## Soporte

@@ -21,6 +21,9 @@ final class Webhooks
     private const VARIABLE_DEL_SECRETO = 'ENROLAMIENTO_WEBHOOK_SECRETO';
     private const OPCIONES = ['secreto', 'toleranciaMs', 'ahora'];
 
+    /** El BOM de UTF-8 (U+FEFF). */
+    private const BOM = "\xEF\xBB\xBF";
+
     /** Los blancos que se recortan de una cabecera: espacio, `\t`, `\n`, `\r`, NUL, `\v` y `\f`. */
     private const BLANCO = " \t\n\r\0\x0B\f";
 
@@ -292,10 +295,18 @@ final class Webhooks
     }
 
     /**
+     * El evento de un cuerpo ya verificado (guía 7, «El cuerpo»). La firma cubrió los bytes crudos, también un BOM;
+     * para leer el JSON se quita uno solo, al comienzo. Lo mal formado se rechaza, no se repara: `json_decode` rechaza
+     * el UTF-8 inválido, un escape de surrogate sin pareja (también en una clave repetida que pierde), `NaN` e
+     * `Infinity`; con una clave repetida gana la última.
+     *
      * @return array<string,mixed>
      */
     private static function leerEvento(string $cuerpo): array
     {
+        if (str_starts_with($cuerpo, self::BOM)) {
+            $cuerpo = substr($cuerpo, strlen(self::BOM));
+        }
         try {
             $evento = json_decode($cuerpo, true, 512, JSON_THROW_ON_ERROR);
         } catch (\JsonException) {

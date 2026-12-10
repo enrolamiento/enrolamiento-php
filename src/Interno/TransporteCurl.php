@@ -126,7 +126,8 @@ final class TransporteCurl implements Transporte
     }
 
     /**
-     * Las cabeceras como líneas `Nombre: valor`. Revela la `Authorization` aquí, en el último momento.
+     * Las cabeceras como líneas `Nombre: valor`, con el valor en Latin-1 (`ñ` es el byte F1, guía 11). Revela la
+     * `Authorization` aquí, en el último momento.
      *
      * @param array<string,string|Secreto> $cabeceras
      *
@@ -136,7 +137,7 @@ final class TransporteCurl implements Transporte
     {
         $lineas = [];
         foreach ($cabeceras as $nombre => $valor) {
-            $lineas[] = $nombre . ': ' . ($valor instanceof Secreto ? $valor->revelar() : $valor);
+            $lineas[] = $nombre . ': ' . Latin1::desdeUtf8($valor instanceof Secreto ? $valor->revelar() : $valor);
         }
         // Sin «Expect: 100-continue»: curl lo agrega a un cuerpo de más de 1 KB y espera la respuesta del servidor.
         $lineas[] = 'Expect:';

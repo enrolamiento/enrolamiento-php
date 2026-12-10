@@ -98,6 +98,20 @@ final class TransporteCurlTest extends TestCase
         self::assertSame($falso->pedidos[0]['cuerpo'], $eco['cuerpo']);
     }
 
+    public function testUnaCabeceraConEnieSaleComoElByteF1EnLatin1(): void
+    {
+        $eco = $this->clienteCurl()->llamarJson(
+            'caf_v1_descargar',
+            self::DESCARGAR + ['Data' => 'QUJD', 'consultarSii' => 'ñ'],
+            ['cabeceras' => ['X-Escenario' => 'eco', 'X-Nombre' => 'Muñoz']],
+        );
+
+        self::assertIsArray($eco);
+        self::assertIsArray($eco['cabecerasXHex']);
+        self::assertSame('f1', $eco['cabecerasXHex']['HTTP_X_CONSULTAR_SII']);
+        self::assertSame(bin2hex("Mu\xF1oz"), $eco['cabecerasXHex']['HTTP_X_NOMBRE']);
+    }
+
     public function testUnDeleteSinCuerpoYElHandleSeReutiliza(): void
     {
         $cliente = $this->clienteCurl();
