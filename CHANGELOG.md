@@ -42,7 +42,7 @@ SDK.
 - El ejecutor de conformidad lee el formato 2 de `parametros.json` (las `cabeceras` de las opciones,
   `queryCodificada` y `userAgentDelIntegrador`) y el formato 3 de `reintentos.json` (`sinDatos`), compara la query sin
   decodificar y el `User-Agent`, y exige que el pedido no lleve otras cabeceras `X-` que las esperadas. La integración
-  continua lo corre contra un commit de la rama `vectors-v4` de sdk-conformance, hasta que exista la etiqueta.
+  continua lo corre contra la etiqueta `vectors-v4` de sdk-conformance.
 
 ## 0.2.0 - 2026-12-09
 
