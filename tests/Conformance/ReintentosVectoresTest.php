@@ -13,7 +13,8 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * `vectors/reintentos.json` de sdk-conformance (guía 4): la secuencia de respuestas simuladas da los `intentos`, el
- * error final (`lanza`) y, en el formato 2, el valor devuelto (`datos`) esperados. Las esperas se registran sin
+ * error final (`lanza`) y, en el formato 2, el valor devuelto (`datos`) esperados; en el formato 3, también «sin
+ * datos» (`sinDatos`). Las esperas se registran sin
  * esperar y el azar queda fijo en 0,5.
  */
 final class ReintentosVectoresTest extends TestCase
@@ -91,6 +92,10 @@ final class ReintentosVectoresTest extends TestCase
         // también cuenta: el de la respuesta, con una clave repetida en el lugar de la primera).
         if (array_key_exists('datos', $esperado)) {
             self::assertSame($esperado['datos'], $datos, 'datos');
+        }
+        // Formato 3: «sin datos» es `null` en PHP, como el JSON `null` (guía 5), no un error.
+        if (($esperado['sinDatos'] ?? false) === true) {
+            self::assertNull($datos, 'sin datos');
         }
     }
 }

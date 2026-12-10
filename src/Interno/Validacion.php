@@ -30,6 +30,9 @@ final class Validacion
     /** Lo que no va en el valor de una cabecera: controles (CR, LF, NUL…) y DEL. */
     private const FUERA_DE_CABECERA = '/[^\t\x20-\x7e\x80-\xff]/';
 
+    /** En un valor de cabecera en UTF-8, un carácter sobre U+00FF (guía 11): `€`, `😀`. */
+    private const SOBRE_LATIN1 = '/[\x{100}-\x{10FFFF}]/u';
+
     /** Los hosts a los que `urlBase` puede llegar por `http`: solo la máquina local. */
     private const HOSTS_LOCALES = ['localhost', '127.0.0.1', '[::1]'];
 
@@ -287,8 +290,8 @@ final class Validacion
     }
 
     /**
-     * El valor de una cabecera: un texto sin controles ni DEL. Con `$aceptaBooleano`, `true` y `false` valen como
-     * `'true'` y `'false'`.
+     * El valor de una cabecera: un texto sin controles (salvo el tabulador), sin DEL y, si es UTF-8, sin caracteres
+     * sobre U+00FF (guía 11). Con `$aceptaBooleano`, `true` y `false` valen como `'true'` y `'false'`.
      */
     public static function valorDeCabecera(
         string $prefijo,
@@ -307,9 +310,11 @@ final class Validacion
                 self::describir($valor),
             ));
         }
-        if (preg_match(self::FUERA_DE_CABECERA, $valor) === 1) {
+        // Un texto que no es UTF-8 válido no da coincidencia con /u: sus bytes son de Latin-1, todos bajo U+0100.
+        if (preg_match(self::FUERA_DE_CABECERA, $valor) === 1 || preg_match(self::SOBRE_LATIN1, $valor) === 1) {
             throw new ErrorDeConfiguracion(sprintf(
-                '%s: %s tiene caracteres que no van en una cabecera HTTP (saltos de línea o caracteres de control).',
+                '%s: %s tiene caracteres que no van en una cabecera HTTP (saltos de línea, caracteres de control o '
+                . 'caracteres sobre U+00FF, como €).',
                 $prefijo,
                 $que,
             ));

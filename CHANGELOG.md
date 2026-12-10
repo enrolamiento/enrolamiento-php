@@ -6,6 +6,40 @@ Todos los cambios relevantes de este paquete se anotan aquí. El formato sigue
 
 ## Sin publicar
 
+Las conductas que fijan las pautas comunes de los SDK oficiales con los vectores `vectors-v4`
+([GUIDELINES.md](https://github.com/enrolamiento/sdk-conformance/blob/vectors-v4/GUIDELINES.md)), iguales en todos los
+SDK.
+
+### Cambiado
+
+- **El `User-Agent` de `cabeceras` ya no reemplaza el del SDK**: va detrás, separado por un espacio
+  (`enrolamiento-php/<VERSION> mi-erp/2.3`), sin el espacio ni los tabuladores de los extremos; vacío, no agrega nada.
+  El de la llamada gana al del cliente. Hasta la 0.2.0 lo reemplazaba. Sección 11 de las pautas.
+- **`null` en un parámetro de cabecera es un parámetro ausente** (`'consultarSii' => null`): no se envía. Hasta la
+  0.2.0 lanzaba `ErrorDeConfiguracion`. Sección 3 de las pautas, «Ausente y nulo».
+- **`'ambiente' => null` en la llamada es un `ambiente` ausente**: toma el del cliente o, si no hay, lanza el
+  `ErrorDeConfiguracion` de siempre por falta de `ambiente`. Hasta la 0.2.0 lanzaba por un valor inválido. Nunca sale
+  un pedido sin `ambiente`. En el cliente, `null` ya era como no darlo. Sección 3 de las pautas.
+- **La query se codifica como `URLSearchParams` de Node**: `*` va sin codificar; hasta la 0.2.0 iba como `%2A`. Lo
+  demás no cambia (el espacio es `+`; `~`, `'`, `(`, `)` y `!` van codificados). Sección 3 de las pautas.
+- **La ruta se codifica como `encodeURIComponent`**: `!`, `'`, `(`, `)` y `*` van sin codificar; hasta la 0.2.0 iban
+  como `%21`, `%27`, `%28`, `%29` y `%2A`. Sección 3 de las pautas.
+- **Un valor de `cabeceras` o de un parámetro de cabecera con un carácter sobre U+00FF** (`€`, un emoji) es
+  `ErrorDeConfiguracion`, sin enviar el pedido y sin copiar el valor en el mensaje. Hasta la 0.2.0 se enviaba con los
+  bytes de UTF-8. Un texto con caracteres hasta U+00FF (`ñ`, `ÿ`) o en ISO-8859-1 se sigue enviando igual. Sección 11
+  de las pautas.
+- **`Webhooks::verificar` acepta un cuerpo que empieza con un BOM** (U+FEFF) si la firma cubre esos bytes: se quita
+  un solo BOM para leer el JSON. Hasta la 0.2.0 era `ErrorDeFirma` («no es JSON»). La firma sigue siendo sobre los
+  bytes crudos: un cuerpo con BOM firmado sin él, o al revés, no pasa; dos BOM, o uno después de un blanco, no son
+  JSON. Sección 7 de las pautas.
+
+### Repositorio
+
+- El ejecutor de conformidad lee el formato 2 de `parametros.json` (las `cabeceras` de las opciones,
+  `queryCodificada` y `userAgentDelIntegrador`) y el formato 3 de `reintentos.json` (`sinDatos`), compara la query sin
+  decodificar y el `User-Agent`, y exige que el pedido no lleve otras cabeceras `X-` que las esperadas. La integración
+  continua lo corre contra un commit de la rama `vectors-v4` de sdk-conformance, hasta que exista la etiqueta.
+
 ## 0.2.0 - 2026-12-09
 
 Lee como U+FFFD un escape de surrogate sin pareja en el JSON de una respuesta, como los demás SDK de Enrolamiento.

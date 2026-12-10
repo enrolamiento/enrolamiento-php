@@ -57,12 +57,13 @@ jobs:
           extensions: curl, json
           coverage: none
           tools: composer:v2
-      # Fijados a una etiqueta, nunca a una rama; cambiarlos es un cambio del SDK.
-      - name: Conformance vectors (vectors-v3)
+      # Fijados a una etiqueta, nunca a una rama; cambiarlos es un cambio del SDK. Mientras no exista la etiqueta
+      # vectors-v4, a un commit de su rama: no se publica una versión hasta fijar la etiqueta.
+      - name: Conformance vectors (vectors-v4 branch, until the tag exists)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: enrolamiento/sdk-conformance
-          ref: vectors-v3
+          ref: 396334092dca1a61fb3122fa84aa1b06321948cd # vectors-v4 branch; pin the vectors-v4 tag once it exists
           path: sdk-conformance
           persist-credentials: false
       - name: Catalog script (catalog-v1.1)

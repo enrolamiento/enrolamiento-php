@@ -381,6 +381,26 @@ final class PedidoTest extends TestCase
         self::assertCount(0, $transporte->pedidos);
     }
 
+    public function testAmbienteNullEnLaLlamadaTomaElDelCliente(): void
+    {
+        $transporte = TransporteFalso::ok();
+        ClienteEnrolamiento::paraPruebas(self::CREDENCIALES + ['ambiente' => 1], $transporte)
+            ->llamar('caf_v1_listar', self::LISTAR + ['ambiente' => null]);
+
+        self::assertSame(['ambiente' => '1'], $transporte->queryDe(0));
+    }
+
+    public function testAmbienteNullEnLaLlamadaSinAmbienteEnElClienteFalta(): void
+    {
+        $transporte = TransporteFalso::ok();
+        $cliente = ClienteEnrolamiento::paraPruebas(self::CREDENCIALES, $transporte);
+
+        $error = $this->capturar(fn () => $cliente->llamar('caf_v1_listar', self::LISTAR + ['ambiente' => null]));
+
+        self::assertStringContainsString('falta `ambiente`', $error->getMessage());
+        self::assertCount(0, $transporte->pedidos);
+    }
+
     public function testAmbienteNullEnElClienteEsComoNoDarlo(): void
     {
         $transporte = TransporteFalso::ok();
@@ -508,13 +528,37 @@ final class PedidoTest extends TestCase
         self::assertCount(0, $transporte->pedidos);
     }
 
-    public function testLaRutaSeCodificaConRawurlencode(): void
+    public function testLaRutaSeCodificaComoEncodeURIComponent(): void
+    {
+        $transporte = new TransporteFalso(self::respuestaOk(), self::respuestaOk());
+        $cliente = ClienteEnrolamiento::paraPruebas(self::CREDENCIALES, $transporte);
+        $cliente->llamar('respaldos_v1_consultar', ['id' => 'a b+ñ~%']);
+        // `!'()*` quedan sin codificar, como en encodeURIComponent; rawurlencode los codificaría.
+        $cliente->llamar('respaldos_v1_consultar', ['id' => "AZaz09-_.!~*'()"]);
+
+        self::assertSame('/v1/respaldos/a%20b%2B%C3%B1~%25', $transporte->rutaDe(0));
+        self::assertSame("/v1/respaldos/AZaz09-_.!~*'()", $transporte->rutaDe(1));
+    }
+
+    public function testLaQuerySeCodificaComoUrlSearchParams(): void
     {
         $transporte = TransporteFalso::ok();
-        ClienteEnrolamiento::paraPruebas(self::CREDENCIALES, $transporte)
-            ->llamar('respaldos_v1_consultar', ['id' => 'a b+ñ~']);
+        ClienteEnrolamiento::paraPruebas(self::CREDENCIALES, $transporte)->llamar(
+            'caf_v1_anulacion_masiva_anular',
+            [
+                'rut' => '11111111-1',
+                'tipoDocumento' => 33,
+                'folioInicial' => 1,
+                'folioFinal' => 10,
+                'ambiente' => 0,
+                'Data' => 'x',
+                'Contrasenna' => 'y',
+                'mensaje' => "a b+*~'()!",
+            ],
+        );
 
-        self::assertSame('/v1/respaldos/a%20b%2B%C3%B1~', $transporte->rutaDe(0));
+        // `*` queda; el espacio es `+`; `~`, `'`, `(`, `)` y `!` van codificados.
+        self::assertStringEndsWith('?mensaje=a+b%2B*%7E%27%28%29%21&ambiente=0', $transporte->pedidos[0]['url']);
     }
 
     public function testUnaCabeceraDeParametroAceptaTextoYBooleano(): void
@@ -526,6 +570,122 @@ final class PedidoTest extends TestCase
 
         self::assertSame('forzar', $transporte->cabecerasDe(0)['x-consultar-sii']);
         self::assertSame('true', $transporte->cabecerasDe(1)['x-consultar-sii']);
+    }
+
+    public function testUnParametroDeCabeceraNullEsAusente(): void
+    {
+        $transporte = TransporteFalso::ok();
+        ClienteEnrolamiento::paraPruebas(self::CREDENCIALES + ['ambiente' => 0], $transporte)
+            ->llamar('caf_v1_descargar', self::LISTAR + ['cantidad' => 1, 'consultarSii' => null]);
+
+        self::assertArrayNotHasKey('x-consultar-sii', $transporte->cabecerasDe(0));
+    }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function valoresDeCabeceraInvalidos(): array
+    {
+        return [
+            'CR LF' => ["mi-erp\r\nX-Inyectada: 1"],
+            'NUL' => ["mi-erp\x002.3"],
+            'DEL' => ["mi-erp\x7F2.3"],
+            'un carácter sobre U+00FF' => ['mi-erp €'],
+            'un emoji' => ["mi-erp \u{1F600}"],
+        ];
+    }
+
+    #[DataProvider('valoresDeCabeceraInvalidos')]
+    public function testUnValorDeCabeceraInvalidoNoSeEnviaNiSeCopia(string $valor): void
+    {
+        $transporte = TransporteFalso::ok();
+        $cliente = ClienteEnrolamiento::paraPruebas(self::CREDENCIALES, $transporte);
+
+        $error = $this->capturar(fn () => $cliente->llamar(
+            'certificaciones_v1_stats',
+            [],
+            ['cabeceras' => ['User-Agent' => $valor]],
+        ));
+
+        self::assertStringNotContainsString('mi-erp', $error->getMessage());
+        self::assertCount(0, $transporte->pedidos);
+    }
+
+    public function testUnValorDeCabeceraEnLatin1OConCaracteresHastaUFFSeAcepta(): void
+    {
+        $transporte = new TransporteFalso(self::respuestaOk(), self::respuestaOk());
+        $cliente = ClienteEnrolamiento::paraPruebas(self::CREDENCIALES, $transporte);
+        $cliente->llamar('certificaciones_v1_stats', [], ['cabeceras' => ['X-Nombre' => "Mu\xF1oz"]]);
+        $cliente->llamar('certificaciones_v1_stats', [], ['cabeceras' => ['X-Nombre' => "Mu\u{F1}oz\tÿ"]]);
+
+        self::assertSame("Mu\xF1oz", $transporte->cabecerasDe(0)['x-nombre']);
+        self::assertSame("Mu\u{F1}oz\tÿ", $transporte->cabecerasDe(1)['x-nombre']);
+    }
+
+    // User-Agent (guía 11)
+
+    public function testElUserAgentDelIntegradorVaDetrasDelDelSdk(): void
+    {
+        $transporte = TransporteFalso::ok();
+        ClienteEnrolamiento::paraPruebas(self::CREDENCIALES + ['cabeceras' => ['User-Agent' => 'mi-erp/2.3']], $transporte)
+            ->llamar('certificaciones_v1_stats');
+
+        self::assertSame(
+            'enrolamiento-php/' . ClienteEnrolamiento::VERSION . ' mi-erp/2.3',
+            $transporte->cabecerasDe(0)['user-agent'],
+        );
+    }
+
+    public function testElUserAgentDeLaLlamadaGanaAlDelClienteSinDistinguirMayusculas(): void
+    {
+        $transporte = TransporteFalso::ok();
+        ClienteEnrolamiento::paraPruebas(self::CREDENCIALES + ['cabeceras' => ['User-Agent' => 'cliente/1.0']], $transporte)
+            ->llamar('certificaciones_v1_stats', [], ['cabeceras' => ['USER-AGENT' => " \t llamada/2.0 \t"]]);
+
+        $cabeceras = $transporte->pedidos[0]['cabeceras'];
+        self::assertSame(['User-Agent' => 'enrolamiento-php/' . ClienteEnrolamiento::VERSION . ' llamada/2.0'], array_filter(
+            $cabeceras,
+            static fn (string $nombre): bool => strtolower($nombre) === 'user-agent',
+            ARRAY_FILTER_USE_KEY,
+        ));
+    }
+
+    /**
+     * @return array<string, array{0: array<string,mixed>, 1: array<string,mixed>}>
+     */
+    public static function userAgentsQueNoAgreganNada(): array
+    {
+        return [
+            'vacío' => [['User-Agent' => ''], []],
+            'de solo espacios y tabuladores' => [[], ['user-agent' => " \t "]],
+            'null en la llamada, sin el del cliente' => [[], ['User-Agent' => null]],
+        ];
+    }
+
+    /**
+     * @param array<string,mixed> $delCliente
+     * @param array<string,mixed> $deLaLlamada
+     */
+    #[DataProvider('userAgentsQueNoAgreganNada')]
+    public function testUnUserAgentVacioNoAgregaNada(array $delCliente, array $deLaLlamada): void
+    {
+        $transporte = TransporteFalso::ok();
+        ClienteEnrolamiento::paraPruebas(self::CREDENCIALES + ['cabeceras' => $delCliente], $transporte)
+            ->llamar('certificaciones_v1_stats', [], ['cabeceras' => $deLaLlamada]);
+
+        self::assertSame('enrolamiento-php/' . ClienteEnrolamiento::VERSION, $transporte->cabecerasDe(0)['user-agent']);
+    }
+
+    public function testUnUserAgentNullEnLaLlamadaDejaElDelCliente(): void
+    {
+        $transporte = TransporteFalso::ok();
+        ClienteEnrolamiento::paraPruebas(self::CREDENCIALES + ['cabeceras' => ['User-Agent' => 'mi-erp/2.3']], $transporte)
+            ->llamar('certificaciones_v1_stats', [], ['cabeceras' => ['User-Agent' => null]]);
+
+        self::assertSame(
+            'enrolamiento-php/' . ClienteEnrolamiento::VERSION . ' mi-erp/2.3',
+            $transporte->cabecerasDe(0)['user-agent'],
+        );
     }
 
     public function testUnaCabeceraConSaltoDeLineaNoSeEnviaNiSeCopia(): void

@@ -11,7 +11,9 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * `vectors/ambiente.json` (guía 2) y `vectors/parametros.json` (guías 3 y 6) de sdk-conformance, por los métodos públicos.
+ * `vectors/ambiente.json` (guía 2) y `vectors/parametros.json` (guías 3, 6 y 11) de sdk-conformance, por los métodos
+ * públicos. Desde el formato 2 de `parametros.json` (`vectors-v4`), con las `cabeceras` del cliente y de la llamada, la
+ * query sin decodificar y el `User-Agent`.
  */
 final class ParametrosVectoresTest extends TestCase
 {
@@ -66,11 +68,27 @@ final class ParametrosVectoresTest extends TestCase
         if ($entrada['ambienteDelCliente'] !== null) {
             $opciones['ambiente'] = $entrada['ambienteDelCliente'];
         }
+        // Formato 2: las `cabeceras` del cliente y de la llamada.
+        $cabecerasDeOpciones = [];
+        $deLaLlamada = [];
+        foreach (['opcionesDelCliente', 'opcionesDeLlamada'] as $clave) {
+            if (!isset($entrada[$clave])) {
+                continue;
+            }
+            self::assertIsArray($entrada[$clave]);
+            self::assertIsArray($entrada[$clave]['cabeceras']);
+            $cabecerasDeOpciones[] = $entrada[$clave]['cabeceras'];
+            if ($clave === 'opcionesDelCliente') {
+                $opciones['cabeceras'] = $entrada[$clave]['cabeceras'];
+            } else {
+                $deLaLlamada['cabeceras'] = $entrada[$clave]['cabeceras'];
+            }
+        }
 
         $error = null;
         try {
             $cliente = ClienteEnrolamiento::paraPruebas($opciones, $transporte);
-            Vectores::llamarPorElMetodo($cliente, $entrada['operacion'], $entrada['params']);
+            Vectores::llamarPorElMetodo($cliente, $entrada['operacion'], $entrada['params'], $deLaLlamada);
         } catch (EnrolamientoError $e) {
             $error = $e;
         }
@@ -96,12 +114,34 @@ final class ParametrosVectoresTest extends TestCase
                     self::ordenado(json_decode($pedido['cuerpo'], true, 512, JSON_THROW_ON_ERROR)),
                 );
             }
-            if (isset($esperado['cabeceras'])) {
-                self::assertIsArray($esperado['cabeceras']);
-                $cabeceras = $transporte->cabecerasDe(0);
-                foreach ($esperado['cabeceras'] as $nombre => $valor) {
-                    self::assertSame($valor, $cabeceras[$nombre] ?? null, (string) $nombre);
-                }
+            // Las cabeceras `X-` del pedido, exactamente: sin `cabeceras` en lo esperado, no lleva ninguna.
+            $cabeceras = $transporte->cabecerasDe(0);
+            $esperadas = $esperado['cabeceras'] ?? [];
+            self::assertIsArray($esperadas);
+            $esperadas = array_change_key_case($esperadas, CASE_LOWER);
+            ksort($esperadas);
+            $cabecerasX = array_filter(
+                $cabeceras,
+                static fn (string $nombre): bool => str_starts_with($nombre, 'x-'),
+                ARRAY_FILTER_USE_KEY,
+            );
+            ksort($cabecerasX);
+            self::assertSame($esperadas, $cabecerasX, 'cabeceras X-');
+            // Formato 2: la query tal como va en la URL, partida en `&` y cada par en el primer `=`.
+            if (array_key_exists('queryCodificada', $esperado)) {
+                self::assertIsArray($esperado['queryCodificada']);
+                $codificada = self::queryCodificada($pedido['url']);
+                ksort($codificada);
+                $codificadaEsperada = $esperado['queryCodificada'];
+                ksort($codificadaEsperada);
+                self::assertSame($codificadaEsperada, $codificada, 'query codificada');
+            }
+            // Formato 2: el User-Agent del SDK, y detrás, separado por un espacio, el del integrador.
+            if (array_key_exists('userAgentDelIntegrador', $esperado)) {
+                $propio = 'enrolamiento-php/' . ClienteEnrolamiento::VERSION;
+                $agregado = $esperado['userAgentDelIntegrador'];
+                self::assertTrue($agregado === null || is_string($agregado));
+                self::assertSame($agregado === null ? $propio : $propio . ' ' . $agregado, $cabeceras['user-agent'] ?? null);
             }
 
             return;
@@ -120,7 +160,7 @@ final class ParametrosVectoresTest extends TestCase
                 self::assertStringContainsString('¿quiso decir `' . $esperado['sugerencia'] . '`?', $mensaje);
             }
         }
-        foreach (self::textos($entrada['params']) as $texto) {
+        foreach (self::textos([$entrada['params'], $cabecerasDeOpciones]) as $texto) {
             if (strlen($texto) < 4) {
                 continue;
             }
@@ -130,6 +170,26 @@ final class ParametrosVectoresTest extends TestCase
                 'El mensaje repite el valor de un parámetro.',
             );
         }
+    }
+
+    /**
+     * La query de una URL sin decodificar, de nombre a valor: partida en `&` y cada par en el primer `=`.
+     *
+     * @return array<string,string>
+     */
+    private static function queryCodificada(string $url): array
+    {
+        $partes = explode('?', $url, 2);
+        if (count($partes) === 1 || $partes[1] === '') {
+            return [];
+        }
+        $query = [];
+        foreach (explode('&', $partes[1]) as $par) {
+            [$nombre, $valor] = array_pad(explode('=', $par, 2), 2, '');
+            $query[$nombre] = $valor;
+        }
+
+        return $query;
     }
 
     /**

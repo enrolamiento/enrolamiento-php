@@ -9,8 +9,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * La lectura de los vectores de sdk-conformance (`tests/Conformance/Vectores.php`): entiende el formato 2 y el corpus,
- * y rechaza una `version` o una clave que no conoce. Sin la carpeta de los vectores: arma el contenido aquí.
+ * La lectura de los vectores de sdk-conformance (`tests/Conformance/Vectores.php`): entiende el formato 2, el 3 de
+ * `reintentos.json`, el 2 de `parametros.json` y el corpus, y rechaza una `version` o una clave que no conoce. Sin la carpeta de los vectores: arma el contenido aquí.
  */
 final class FormatoDeVectoresTest extends TestCase
 {
@@ -86,6 +86,62 @@ final class FormatoDeVectoresTest extends TestCase
                 ['version' => 2, 'casos' => [self::casoDeReintento([['red' => true, 'status' => 500]], ['intentos' => 1])]],
                 'claves desconocidas: status',
             ],
+            'sinDatos en el formato 2' => ['reintentos', self::reintentos(2, ['intentos' => 1, 'sinDatos' => true]), 'claves desconocidas: sinDatos'],
+            'sinDatos que no es true' => ['reintentos', self::reintentos(3, ['intentos' => 1, 'sinDatos' => false]), 'sinDatos» tiene que ser true'],
+            'sinDatos con datos' => ['reintentos', self::reintentos(3, ['intentos' => 1, 'sinDatos' => true, 'datos' => null]), 'no va con «datos» ni con «lanza»'],
+            'sinDatos con lanza' => [
+                'reintentos',
+                self::reintentos(3, ['intentos' => 1, 'sinDatos' => true, 'lanza' => 'ErrorDeApi']),
+                'no va con «datos» ni con «lanza»',
+            ],
+            'reintentos en el formato 4' => ['reintentos', self::reintentos(4, ['intentos' => 1]), 'formato 4'],
+            'parametros en el formato 3' => ['parametros', self::parametros(3, [], []), 'formato 3'],
+            'opciones en el formato 1 de parametros' => [
+                'parametros',
+                self::parametros(1, ['opcionesDelCliente' => ['cabeceras' => []]], []),
+                'claves desconocidas: opcionesDelCliente',
+            ],
+            'opciones en ambiente' => [
+                'ambiente',
+                ['version' => 1, 'casos' => [self::casoDeParametros(['opcionesDeLlamada' => ['cabeceras' => []]], [])]],
+                'claves desconocidas: opcionesDeLlamada',
+            ],
+            'queryCodificada en el formato 1 de parametros' => [
+                'parametros',
+                self::parametros(1, [], ['queryCodificada' => []]),
+                'claves desconocidas: queryCodificada',
+            ],
+            'userAgentDelIntegrador en el formato 1 de parametros' => [
+                'parametros',
+                self::parametros(1, [], ['userAgentDelIntegrador' => null]),
+                'claves desconocidas: userAgentDelIntegrador',
+            ],
+            'opciones con otra clave que cabeceras' => [
+                'parametros',
+                self::parametros(2, ['opcionesDelCliente' => ['cabeceras' => [], 'timeoutMs' => 1]], []),
+                'claves desconocidas: timeoutMs',
+            ],
+            'opciones sin cabeceras' => ['parametros', self::parametros(2, ['opcionesDeLlamada' => []], []), 'faltan claves: cabeceras'],
+            'una cabecera que no es texto ni null' => [
+                'parametros',
+                self::parametros(2, ['opcionesDeLlamada' => ['cabeceras' => ['X-Traza' => 1]]], []),
+                'de nombre a texto o null',
+            ],
+            'cabeceras que no son un objeto' => [
+                'parametros',
+                self::parametros(2, ['opcionesDeLlamada' => ['cabeceras' => ['a']]], []),
+                'cabeceras: no es un objeto',
+            ],
+            'queryCodificada con un valor que no es texto' => [
+                'parametros',
+                self::parametros(2, [], ['queryCodificada' => ['ambiente' => null]]),
+                'de nombre a texto.',
+            ],
+            'userAgentDelIntegrador que no es texto' => [
+                'parametros',
+                self::parametros(2, [], ['userAgentDelIntegrador' => 1]),
+                'no es un texto ni null',
+            ],
             'webhooks en el formato 2' => ['webhooks', ['version' => 2, 'casos' => []], 'formato 2'],
             'un archivo que no conoce' => ['otros', ['version' => 1, 'casos' => []], 'no conoce ese archivo'],
         ];
@@ -113,6 +169,39 @@ final class FormatoDeVectoresTest extends TestCase
         self::assertIsArray($casos[0]['entrada']['respuestas']);
         self::assertIsArray($casos[0]['entrada']['respuestas'][1]);
         self::assertSame('"x"', Vectores::cuerpo($casos[0]['entrada']['respuestas'][1]));
+    }
+
+    public function testUnReintentoDelFormato3ConSinDatosSeLee(): void
+    {
+        $casos = Vectores::casosDe('reintentos', self::reintentos(3, ['intentos' => 1, 'sinDatos' => true]));
+
+        self::assertTrue($casos[0]['esperado']['sinDatos']);
+    }
+
+    // Parámetros
+
+    public function testUnCasoDelFormato2DeParametrosSeLee(): void
+    {
+        $casos = Vectores::casosDe('parametros', self::parametros(
+            2,
+            [
+                'opcionesDelCliente' => ['cabeceras' => ['User-Agent' => 'mi-erp/2.3']],
+                'opcionesDeLlamada' => ['cabeceras' => ['X-Traza' => null]],
+            ],
+            ['queryCodificada' => ['mensaje' => 'a+b%2B'], 'userAgentDelIntegrador' => 'mi-erp/2.3'],
+        ));
+
+        self::assertSame(['cabeceras' => ['User-Agent' => 'mi-erp/2.3']], $casos[0]['entrada']['opcionesDelCliente']);
+        self::assertSame(['cabeceras' => ['X-Traza' => null]], $casos[0]['entrada']['opcionesDeLlamada']);
+        self::assertSame(['mensaje' => 'a+b%2B'], $casos[0]['esperado']['queryCodificada']);
+        self::assertSame('mi-erp/2.3', $casos[0]['esperado']['userAgentDelIntegrador']);
+    }
+
+    public function testElFormato1DeParametrosSigueLeyendose(): void
+    {
+        $casos = Vectores::casosDe('parametros', self::parametros(1, [], ['cabeceras' => ['x-consultar-sii' => 'true']]));
+
+        self::assertSame(['x-consultar-sii' => 'true'], $casos[0]['esperado']['cabeceras']);
     }
 
     public function testUnaRespuestaDelFormato1SinCuerpoEsVacia(): void
@@ -223,6 +312,43 @@ final class FormatoDeVectoresTest extends TestCase
                 'respuestas' => $respuestas,
             ],
             'esperado' => $esperado,
+        ];
+    }
+
+    /**
+     * @param array<string,mixed> $entrada Lo que se suma a la entrada.
+     * @param array<string,mixed> $esperado Lo que se suma a lo esperado (con `envia: true`).
+     *
+     * @return array<string,mixed>
+     */
+    private static function parametros(int $version, array $entrada, array $esperado): array
+    {
+        return ['version' => $version, 'casos' => [self::casoDeParametros($entrada, $esperado)]];
+    }
+
+    /**
+     * @param array<string,mixed> $entrada
+     * @param array<string,mixed> $esperado
+     *
+     * @return array<string,mixed>
+     */
+    private static function casoDeParametros(array $entrada, array $esperado): array
+    {
+        return [
+            'nombre' => 'un envío',
+            'entrada' => [
+                'operacion' => 'certificaciones_v1_consultar',
+                'metodo' => 'certificaciones.v1.consultar',
+                'params' => ['rut' => '11111111-1'],
+                'ambienteDelCliente' => null,
+            ] + $entrada,
+            'esperado' => [
+                'envia' => true,
+                'metodoHttp' => 'GET',
+                'ruta' => '/v1/certificaciones/11111111-1/consultar',
+                'query' => [],
+                'cuerpo' => null,
+            ] + $esperado,
         ];
     }
 
