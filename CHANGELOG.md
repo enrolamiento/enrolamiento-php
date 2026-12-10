@@ -26,8 +26,12 @@ SDK.
   como `%21`, `%27`, `%28`, `%29` y `%2A`. Sección 3 de las pautas.
 - **Un valor de `cabeceras` o de un parámetro de cabecera con un carácter sobre U+00FF** (`€`, un emoji) es
   `ErrorDeConfiguracion`, sin enviar el pedido y sin copiar el valor en el mensaje. Hasta la 0.2.0 se enviaba con los
-  bytes de UTF-8. Un texto con caracteres hasta U+00FF (`ñ`, `ÿ`) o en ISO-8859-1 se sigue enviando igual. Sección 11
+  bytes de UTF-8. Un texto con caracteres hasta U+00FF (`ñ`, `ÿ`) o en ISO-8859-1 se sigue enviando (abajo). Sección 11
   de las pautas.
+- **Un carácter entre U+0080 y U+00FF en un valor de cabecera sale como un byte en Latin-1** (`ñ` es el byte F1),
+  como en Node y en el `http.client` de Python, con curl y con un cliente PSR-18: en `cabeceras` (también el
+  `User-Agent`) y en un parámetro de cabecera (`consultarSii`). Hasta la 0.2.0 salía con los bytes de UTF-8 (`ñ` era
+  C3 B1). Un valor que no es UTF-8 válido ya está en Latin-1 y sale igual. Sección 11 de las pautas.
 - **`Webhooks::verificar` acepta un cuerpo que empieza con un BOM** (U+FEFF) si la firma cubre esos bytes: se quita
   un solo BOM para leer el JSON. Hasta la 0.2.0 era `ErrorDeFirma` («no es JSON»). La firma sigue siendo sobre los
   bytes crudos: un cuerpo con BOM firmado sin él, o al revés, no pasa; dos BOM, o uno después de un blanco, no son

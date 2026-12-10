@@ -5,9 +5,9 @@
  * verifica sin PHPUnit lo que depende de leer UTF-8: Utf8::reparar contra la tabla 3-8 de Unicode y el corpus de
  * sdk-conformance (vectors/utf8-corpus.json, en la carpeta de ENROLAMIENTO_VECTORES), la lectura de los surrogates
  * escapados sin pareja (Json, U3), la clasificación de un error con bytes inválidos o un surrogate suelto en el
- * Message, y un 2xx con bytes inválidos o un surrogate suelto. Lo corre la pata «sin ext-mbstring» de la integración
- * continua con --exigir-sin-mbstring; con mbstring lo corre también tests/SinMbstringTest.php, para que no deje de
- * funcionar. Sale con 0 si todo pasa.
+ * Message, un 2xx con bytes inválidos o un surrogate suelto, y un valor de cabecera en Latin-1. Lo corre la pata
+ * «sin ext-mbstring» de la integración continua con --exigir-sin-mbstring; con mbstring lo corre también
+ * tests/SinMbstringTest.php, para que no deje de funcionar. Sale con 0 si todo pasa.
  *
  *     ENROLAMIENTO_VECTORES=<carpeta vectors> php tests/sin-mbstring/verificar.php [--exigir-sin-mbstring]
  */
@@ -23,6 +23,7 @@ use Enrolamiento\ErrorDeNegocio;
 use Enrolamiento\Interno\ClasificadorDeErrores;
 use Enrolamiento\Interno\Json;
 use Enrolamiento\Interno\RespuestaCruda;
+use Enrolamiento\Interno\Latin1;
 use Enrolamiento\Interno\Utf8;
 use Enrolamiento\Tests\Conformance\Vectores;
 use Enrolamiento\Tests\Falsos\TransporteFalso;
@@ -115,6 +116,10 @@ try {
     $verificar($e::class === ErrorDeApi::class && $e->cuerpo === "\xEF\xBB{}", 'un BOM cortado no es JSON');
 }
 $verificar($cliente->llamarJson('certificaciones_v1_stats') === ['a' . FFFD => FFFD], 'U3: un 2xx con un surrogate suelto es éxito');
+
+// Un valor de cabecera sale en Latin-1 (guía 11), también sin mbstring.
+$verificar(Latin1::desdeUtf8('Muñoz ÿ') === "Mu\xF1oz \xFF", 'una cabecera en Latin-1');
+$verificar(Latin1::desdeUtf8("Mu\xF1oz") === "Mu\xF1oz", 'una cabecera que ya está en Latin-1');
 
 if ($fallas !== []) {
     fwrite(STDERR, 'FALLA: ' . implode('; ', $fallas) . "\n");

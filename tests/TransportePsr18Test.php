@@ -57,6 +57,22 @@ final class TransportePsr18Test extends TestCase
         );
     }
 
+    public function testUnaCabeceraConEnieSaleComoElByteF1EnLatin1(): void
+    {
+        $http = new ClientePsr18Falso(static fn (): Response => new Response(200, ['Content-Type' => 'application/json'], '{}'));
+
+        $this->cliente($http)->llamar(
+            'caf_v1_descargar',
+            self::DESCARGAR + ['consultarSii' => 'ñ'],
+            ['cabeceras' => ['X-Nombre' => 'Muñoz ÿ']],
+        );
+
+        $pedido = $http->pedidos[0];
+        self::assertSame("\xF1", $pedido->getHeaderLine('X-Consultar-Sii'));
+        self::assertSame("Mu\xF1oz \xFF", $pedido->getHeaderLine('X-Nombre'));
+        self::assertSame('Basic ' . base64_encode('11111111-1:apikey-de-prueba'), $pedido->getHeaderLine('Authorization'));
+    }
+
     public function testLasCabecerasDeLaRespuestaQuedanEnMinusculasYUnidas(): void
     {
         $http = new ClientePsr18Falso(static fn (): Response => new Response(200, ['X-Doble' => ['uno', 'dos']], '{}'));
