@@ -34,7 +34,7 @@ final class ClienteEnrolamiento
     use GruposDelCliente;
 
     /** Versión de este SDK. Va en el `User-Agent` de cada pedido (`enrolamiento-php/<VERSION>`). */
-    public const VERSION = '0.2.0';
+    public const VERSION = '0.3.0';
 
     /** `info.version` del contrato de la API del que se generó este SDK (guía 11). */
     public const VERSION_DEL_CONTRATO = Contrato::VERSION_DEL_CONTRATO;
