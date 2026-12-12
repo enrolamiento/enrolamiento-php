@@ -261,7 +261,7 @@ final class PedidoTest extends TestCase
         $cliente->llamar('caf_v1_listar', self::LISTAR);
 
         $sinCuerpo = $transporte->cabecerasDe(0);
-        self::assertSame('enrolamiento-php/0.3.0', $sinCuerpo['user-agent']);
+        self::assertSame('enrolamiento-php/0.4.0', $sinCuerpo['user-agent']);
         self::assertSame('application/json', $sinCuerpo['accept']);
         self::assertArrayNotHasKey('content-type', $sinCuerpo);
         self::assertNull($transporte->pedidos[0]['cuerpo']);

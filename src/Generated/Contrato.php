@@ -14,7 +14,7 @@ namespace Enrolamiento\Generated;
 final class Contrato
 {
     /** `info.version` del contrato (`contract/openapi.json`). */
-    public const VERSION_DEL_CONTRATO = '1.19.0';
+    public const VERSION_DEL_CONTRATO = '1.20.0';
 
     private function __construct()
     {

@@ -9,7 +9,7 @@ namespace Enrolamiento\Generated;
 use Enrolamiento\Interno\Operacion;
 
 /**
- * Las 34 operaciones del contrato 1.19.0, por `operationId`. Los alias (`x-alias-de`) no están.
+ * Las 34 operaciones del contrato 1.20.0, por `operationId`. Los alias (`x-alias-de`) no están.
  *
  * @internal No es parte de la API pública del SDK: puede cambiar sin aviso.
  */
@@ -257,12 +257,14 @@ final class Operaciones
                         'FUNCION_NO_VERIFICABLE',
                         'RESP_HTTP_ERROR',
                         'SEC_USER_NOT_AUTHENTICATED',
+                        'SII_TIMBRAJE_NO_DISPONIBLE',
                         'UKN',
                     ],
                     'nunca' => [
                         'AUT_COMP_ACTIVITIES_VERIFICATION',
                         'AUT_COMP_OR_REP_SITUATION',
                         'AUT_DOCTYPE_NOT_AUTHORIZED',
+                        'AUT_FOLIOS_SUFICIENTES',
                         'CAF_DENIED_SII_EXCEED',
                         'CAF_DENIED_SII_NOTENOUGH',
                         'CERT_AUTH_NOT_CONFIGURED',
