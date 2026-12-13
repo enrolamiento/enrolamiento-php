@@ -9,7 +9,7 @@ namespace Enrolamiento\Generated;
 use Enrolamiento\Interno\Operacion;
 
 /**
- * Las 35 operaciones del contrato 1.21.0, por `operationId`. Los alias (`x-alias-de`) no están.
+ * Las 35 operaciones del contrato 1.21.1, por `operationId`. Los alias (`x-alias-de`) no están.
  *
  * @internal No es parte de la API pública del SDK: puede cambiar sin aviso.
  */
