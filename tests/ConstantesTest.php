@@ -11,7 +11,7 @@ final class ConstantesTest extends TestCase
 {
     public function testLaVersionDelSdkEsLaQueSePublica(): void
     {
-        self::assertSame('0.5.0', ClienteEnrolamiento::VERSION);
+        self::assertSame('0.5.1', ClienteEnrolamiento::VERSION);
     }
 
     public function testLaUrlDelSandboxEsLaPublica(): void
@@ -19,7 +19,7 @@ final class ConstantesTest extends TestCase
         self::assertSame('https://sandbox.enrolamiento.cl', ClienteEnrolamiento::URL_DEL_SANDBOX);
     }
 
-    public function testElCatalogoCommiteadoEsDelFormato1YDelContrato1210(): void
+    public function testElCatalogoCommiteadoEsDelFormato1YDelContrato1211(): void
     {
         $texto = file_get_contents(__DIR__ . '/../contract/catalog.json');
         self::assertIsString($texto, 'Falta contract/catalog.json: genérelo con «composer catalog».');
@@ -28,6 +28,6 @@ final class ConstantesTest extends TestCase
 
         self::assertIsArray($catalogo);
         self::assertSame(1, $catalogo['formato'] ?? null);
-        self::assertSame('1.21.0', $catalogo['versionDelContrato'] ?? null);
+        self::assertSame('1.21.1', $catalogo['versionDelContrato'] ?? null);
     }
 }
