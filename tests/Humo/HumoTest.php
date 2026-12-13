@@ -109,6 +109,16 @@ final class HumoTest extends TestCase
     }
 
     #[Group('prism')]
+    public function testEstadoDePortabilidad(): void
+    {
+        $estado = $this->contraPrism()->portabilidad->estado(['rut' => self::RUT]);
+
+        self::assertIsArray($estado);
+        self::assertSame(self::RUT, $estado['rut'] ?? null);
+        self::assertCount(5, $estado['etapas'] ?? []);
+    }
+
+    #[Group('prism')]
     public function testRespaldos(): void
     {
         $lista = $this->contraPrism()->respaldos->listar(['rut' => self::RUT]);

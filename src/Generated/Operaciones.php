@@ -9,7 +9,7 @@ namespace Enrolamiento\Generated;
 use Enrolamiento\Interno\Operacion;
 
 /**
- * Las 34 operaciones del contrato 1.20.0, por `operationId`. Los alias (`x-alias-de`) no están.
+ * Las 35 operaciones del contrato 1.21.0, por `operationId`. Los alias (`x-alias-de`) no están.
  *
  * @internal No es parte de la API pública del SDK: puede cambiar sin aviso.
  */
@@ -1134,6 +1134,28 @@ final class Operaciones
                         'SEC_EMP_NOT_AUTHORIZED',
                         'SEC_USER_BOLSII',
                     ],
+                ],
+            ),
+            'portabilidad_v1_estado' => new Operacion(
+                id: 'portabilidad_v1_estado',
+                grupo: ['portabilidad'],
+                nombre: 'estado',
+                metodo: 'GET',
+                ruta: '/v1/portabilidad/estado',
+                enRuta: [],
+                enQuery: ['rut'],
+                enCabecera: [],
+                enCuerpo: [],
+                cuerpo: 'ninguno',
+                idempotente: true,
+                irreversible: false,
+                ambiente: 'no',
+                ambienteObligatorio: false,
+                queryFija: [],
+                reintentable: [
+                    'automatico' => ['409', 'FUNCION_NO_VERIFICABLE'],
+                    'manual' => ['ERROR_GENERAL'],
+                    'nunca' => ['FUNCION_NO_CONTRATADA', 'PRODUCCION_NO_HABILITADA'],
                 ],
             ),
             'portabilidad_v1_sesiones' => new Operacion(

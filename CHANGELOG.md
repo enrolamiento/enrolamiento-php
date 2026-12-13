@@ -6,6 +6,23 @@ Todos los cambios relevantes de este paquete se anotan aquí. El formato sigue
 
 ## Sin publicar
 
+## 0.5.0 - 2026-12-13
+
+Generada de la versión **1.21.0** del contrato OpenAPI de la API de Enrolamiento (la 0.4.0, de la 1.20.0).
+
+### Agregado
+
+- `portabilidad->estado(['rut' => '11111111-1'])` (operación `portabilidad_v1_estado`, contrato 1.21.0): en qué va la
+  portabilidad de una empresa, lo mismo que el widget le muestra. Devuelve un arreglo con `rut`, `paso` (de 1 a 8),
+  `pantalla`, las cinco `etapas` de la certificación (`clave` y `estado`), `accion` (lo que el proceso espera para
+  seguir, o `null`), `avance` (la copia de los documentos desde el SII, solo cuando `pantalla` es `respaldando`),
+  `finalizada`, `resolucion`, `resumen`, `siguiente_consulta_en` (en cuántos segundos conviene volver a consultar;
+  `0`, no hace falta hasta que algo cambie) y `actualizado`. Un RUT que su cuenta no tiene en portabilidad no es un
+  error: responde la pantalla `certificado`, el comienzo. Es una lectura idempotente: el SDK la reintenta según el
+  contrato (el `409` del límite de pedidos y `FUNCION_NO_VERIFICABLE`). El contrato declara `rut` opcional, pero la
+  API lo exige: sin él, o con un RUT inválido, llega `ErrorDeNegocio` con el código `ERROR_GENERAL`. La API puede
+  sumar claves nuevas a la respuesta en una versión menor: ignore las que no conozca.
+
 ## 0.4.0 - 2026-12-11
 
 Generada de la versión **1.20.0** del contrato OpenAPI de la API de Enrolamiento (la 0.3.0, de la 1.19.0).

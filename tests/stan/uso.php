@@ -62,6 +62,20 @@ function usar(ClienteEnrolamiento $cliente): void
     // @phpstan-ignore argument.type (timeoutMs es un entero de milisegundos)
     $cliente->caf->listar(['rut' => '11111111-1', 'tipoDocumento' => 33], ['timeoutMs' => '65000']);
 
+    $estado = $cliente->portabilidad->estado(['rut' => '11111111-1']);
+    if ($estado !== null) {
+        entero($estado['paso']);
+        texto($estado['pantalla']);
+        if ($estado['avance'] !== null) {
+            entero($estado['avance']['completos'] ?? 0);
+        }
+        foreach ($estado['etapas'] as $etapa) {
+            texto($etapa['estado']);
+        }
+        // @phpstan-ignore argument.type (siguiente_consulta_en es int: la forma de la respuesta es precisa)
+        texto($estado['siguiente_consulta_en']);
+    }
+
     $cliente->empresas->permisos(['rutEmpresa' => '11111111-1', 'rutUsuario' => '22222222-2']);
     $cliente->respaldos->listar();
 }
