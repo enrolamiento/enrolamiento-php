@@ -33,7 +33,7 @@ final class SuperficieTest extends TestCase
     {
         $metodos = array_keys(self::metodosDeOperacion());
 
-        self::assertCount(34, $metodos);
+        self::assertCount(35, $metodos);
         $esperados = [];
         foreach ($this->catalogo()['operaciones'] as $op) {
             $esperados[] = implode('->', array_map(self::camello(...), $op['grupo'])) . '->' . self::camello($op['nombre']);
@@ -133,6 +133,33 @@ final class SuperficieTest extends TestCase
         self::assertSame('/v1/certificaciones/stats', $transporte->rutaDe(0));
     }
 
+    public function testEstadoDePortabilidadEsUnGetConElRutEnLaQuery(): void
+    {
+        $ejemplo = '{"rut":"11111111-1","paso":6,"pantalla":"respaldando","etapas":['
+            . '{"clave":"configuracion","estado":"hecha"},{"clave":"set_de_pruebas","estado":"hecha"},'
+            . '{"clave":"simulacion","estado":"hecha"},{"clave":"intercambio","estado":"hecha"},'
+            . '{"clave":"muestras_impresas","estado":"hecha"}],"accion":null,'
+            . '"avance":{"etapa":"copiando","listados":1280,"completos":812,"proximo_intento":null},'
+            . '"finalizada":false,"resolucion":null,"resumen":null,"siguiente_consulta_en":60,'
+            . '"actualizado":"2026-11-20T12:00:00-03:00"}';
+        $transporte = TransporteFalso::ok($ejemplo);
+        $cliente = ClienteEnrolamiento::paraPruebas(self::CREDENCIALES + ['ambiente' => 0], $transporte);
+
+        $estado = $cliente->portabilidad->estado(['rut' => '11111111-1']);
+
+        self::assertSame('GET', $transporte->pedidos[0]['metodo']);
+        self::assertSame('/v1/portabilidad/estado', $transporte->rutaDe(0));
+        // La operación no recibe `ambiente`: el del cliente no viaja.
+        self::assertSame(['rut' => '11111111-1'], $transporte->queryDe(0));
+        self::assertNull($transporte->pedidos[0]['cuerpo']);
+        self::assertIsArray($estado);
+        self::assertSame('respaldando', $estado['pantalla']);
+        self::assertSame(812, $estado['avance']['completos'] ?? null);
+        self::assertNull($estado['accion']);
+        self::assertCount(5, $estado['etapas']);
+        self::assertSame(60, $estado['siguiente_consulta_en']);
+    }
+
     public function testConsultarSiiSaleComoCabecera(): void
     {
         $transporte = TransporteFalso::ok('"caf"');
@@ -171,6 +198,7 @@ final class SuperficieTest extends TestCase
         self::assertTrue($this->esSensible('CertificacionesV1', 'iniciar'));
         self::assertTrue($this->esSensible('Certificados', 'descargarECert'));
         self::assertFalse($this->esSensible('Respaldos', 'listar'));
+        self::assertFalse($this->esSensible('Portabilidad', 'estado'));
         // Las opciones pueden traer cabeceras propias con un token: se ocultan siempre.
         foreach (self::metodosDeOperacion() as $nombre => $metodo) {
             self::assertCount(1, $metodo->getParameters()[1]->getAttributes(\SensitiveParameter::class), $nombre);
@@ -182,6 +210,8 @@ final class SuperficieTest extends TestCase
         self::assertFalse($this->parametro('Caf', 'descargar')->isOptional());
         self::assertTrue($this->parametro('CertificacionesV1', 'stats')->isOptional());
         self::assertTrue($this->parametro('Respaldos', 'listar')->isOptional());
+        // El contrato declara `rut` opcional en la query de `portabilidad_v1_estado`.
+        self::assertTrue($this->parametro('Portabilidad', 'estado')->isOptional());
         // `ambiente` puede venir del cliente: no cuenta como requerido.
         self::assertFalse($this->parametro('Empresas', 'permisos')->isOptional());
         foreach (self::metodosDeOperacion() as $nombre => $metodo) {

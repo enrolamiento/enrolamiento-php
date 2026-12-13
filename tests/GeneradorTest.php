@@ -29,15 +29,15 @@ final class GeneradorTest extends TestCase
 
     public function testLaVersionDelContratoEsLaDelCatalogo(): void
     {
-        self::assertSame('1.20.0', Contrato::VERSION_DEL_CONTRATO);
-        self::assertSame('1.20.0', ClienteEnrolamiento::VERSION_DEL_CONTRATO);
+        self::assertSame('1.21.0', Contrato::VERSION_DEL_CONTRATO);
+        self::assertSame('1.21.0', ClienteEnrolamiento::VERSION_DEL_CONTRATO);
     }
 
     public function testHayUnaOperacionPorCadaUnaDelCatalogo(): void
     {
         $todas = Operaciones::todas();
 
-        self::assertCount(34, $todas);
+        self::assertCount(35, $todas);
         foreach ($todas as $id => $operacion) {
             self::assertInstanceOf(Operacion::class, $operacion);
             self::assertSame($id, $operacion->id);

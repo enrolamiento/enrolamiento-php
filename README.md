@@ -89,7 +89,7 @@ El cliente tiene un método por operación de la API, agrupados como en la
 | `caf` | `anulacionMasivaAnular`, `anulacionMasivaListar`, `anulados`, `anular`, `consulta`, `descargar`, `detalleFolios`, `detalleFoliosTodos`, `estadoFolios`, `listar`, `olvidarMemoria`, `reobtener`, `vencidos` |
 | `certificados` | `descargarECert`, `solicitar`, `validar` |
 | `empresas` | `datos`, `permisos` |
-| `portabilidad` | `sesiones` |
+| `portabilidad` | `estado`, `sesiones` |
 | `respaldos` | `consultar`, `descargar`, `listar` |
 
 ### Parámetros
@@ -718,7 +718,7 @@ openssl.cafile = "C:\php\extras\ssl\cacert.pem"
 ## Versión del contrato
 
 El SDK se genera del contrato OpenAPI publicado en https://developers.enrolamiento.cl/openapi.json. Esta versión se
-generó de la **1.20.0** del contrato, la misma que expone `ClienteEnrolamiento::VERSION_DEL_CONTRATO`:
+generó de la **1.21.0** del contrato, la misma que expone `ClienteEnrolamiento::VERSION_DEL_CONTRATO`:
 
 ```php
 use Enrolamiento\ClienteEnrolamiento;
