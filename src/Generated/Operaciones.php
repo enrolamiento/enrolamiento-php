@@ -9,7 +9,7 @@ namespace Enrolamiento\Generated;
 use Enrolamiento\Interno\Operacion;
 
 /**
- * Las 35 operaciones del contrato 1.21.1, por `operationId`. Los alias (`x-alias-de`) no están.
+ * Las 35 operaciones del contrato 1.23.0, por `operationId`. Los alias (`x-alias-de`) no están.
  *
  * @internal No es parte de la API pública del SDK: puede cambiar sin aviso.
  */
@@ -48,6 +48,11 @@ final class Operaciones
                     'automatico' => ['409'],
                     'manual' => [
                         'CERT_ERROR',
+                        'CNX_HTTP_ERROR_500',
+                        'CNX_HTTP_ERROR_CLOSED',
+                        'CNX_HTTP_ERROR_REMOTE',
+                        'CNX_HTTP_ERROR_SSLTLS',
+                        'CNX_HTTP_ERROR_TIMEOUT',
                         'ERROR_GENERAL',
                         'FUNCION_NO_VERIFICABLE',
                         'SEC_USER_NOT_AUTHENTICATED',
@@ -265,6 +270,7 @@ final class Operaciones
                         'AUT_COMP_OR_REP_SITUATION',
                         'AUT_DOCTYPE_NOT_AUTHORIZED',
                         'AUT_FOLIOS_SUFICIENTES',
+                        'AUT_TIPO_DOCUMENTO_DENEGADO',
                         'CAF_DENIED_SII_EXCEED',
                         'CAF_DENIED_SII_NOTENOUGH',
                         'CERT_AUTH_NOT_CONFIGURED',

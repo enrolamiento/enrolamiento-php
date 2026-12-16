@@ -718,7 +718,7 @@ openssl.cafile = "C:\php\extras\ssl\cacert.pem"
 ## Versión del contrato
 
 El SDK se genera del contrato OpenAPI publicado en https://developers.enrolamiento.cl/openapi.json. Esta versión se
-generó de la **1.21.1** del contrato, la misma que expone `ClienteEnrolamiento::VERSION_DEL_CONTRATO`:
+generó de la **1.23.0** del contrato, la misma que expone `ClienteEnrolamiento::VERSION_DEL_CONTRATO`:
 
 ```php
 use Enrolamiento\ClienteEnrolamiento;
