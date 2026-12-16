@@ -29,8 +29,8 @@ final class GeneradorTest extends TestCase
 
     public function testLaVersionDelContratoEsLaDelCatalogo(): void
     {
-        self::assertSame('1.21.1', Contrato::VERSION_DEL_CONTRATO);
-        self::assertSame('1.21.1', ClienteEnrolamiento::VERSION_DEL_CONTRATO);
+        self::assertSame('1.23.0', Contrato::VERSION_DEL_CONTRATO);
+        self::assertSame('1.23.0', ClienteEnrolamiento::VERSION_DEL_CONTRATO);
     }
 
     public function testHayUnaOperacionPorCadaUnaDelCatalogo(): void
